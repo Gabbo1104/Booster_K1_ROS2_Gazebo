@@ -27,7 +27,10 @@
     - Caricamento **Pinocchio 4.1.0** su `K1_22dof.urdf` (`nq=29, nv=28, 22 DoF attuati`) — latenza media `FK + CoM + Jacobiani` (1000 iterazioni): **`22.69 µs`**.
     - Latenza media passo PD 22-DoF compilato con **Numba `@njit`** (5000 iterazioni): **`1.85 µs`**.
 
-- [ ] **Fase 2 — Fix `architecture.md`, `booster_k1_interfaces` & `booster_k1_description` (Xacro + `ros2_control`)**
+- [x] **Fase 2 — Fix `architecture.md`, `booster_k1_interfaces` & `booster_k1_description` (Xacro + `ros2_control`)**
+  - Corretto [`architecture.md`](./architecture.md) con blocco fenced ```` ```mermaid ````, typo `"Middle layer"`, nodo `gz[("GazeboSim")]` e frecce normalizzate.
+  - Creato pacchetto `src/booster_k1_interfaces` (`ament_cmake` + `rosidl_default_generators`) con i 5 messaggi custom (`Goal`, `BrainCommand`, `Percepts`, `ActuationMiddle`, `RobotSensors`) compilati e verificati in Python 3.14.
+  - Completato pacchetto `src/booster_k1_description` (`package.xml`, `CMakeLists.txt`, `config/ros2_controllers.yaml` @ 500 Hz e `urdf/k1_22dof_gazebo.urdf.xacro` con collisioni primitive, `gz_ros2_control`, IMU 500 Hz e camera RGB-D 320×240 @ 30 Hz), validato con `colcon build`, `xacro`, `check_urdf` e `gz sdf -p`.
 - [ ] **Fase 3 — Pacchetto `booster_k1_sim` (Mondo `k1_arena.sdf`, Bridge `ros_gz`, FastDDS SHM, `bringup.launch.py`)**
 - [ ] **Fase 4 — Layer `SIM_ROB` (`RobotBody`: `k1_config`, `fast_math`, `rl_onnx_controller`, `pinocchio_controller`)**
 - [ ] **Fase 5 — `Middle layer` (`Perceptor`: `vision_pipeline`, `state_estimator`, `perceptor_node`)**
@@ -42,3 +45,4 @@
 | :--- | :--- | :--- |
 | 2026-12-02 | Fase 0 & Fase 1 | Creati `PLAN.md`, `PROGRES.md`, `.gitignore`, `requirements.txt`, `scripts/export_k1_onnx.py`; configurato `.venv` Python 3.14 con `uv`; scaricati URDF/MJCF/52 STL del Booster K1 e convertita `k1_walk.pt` in `k1_walk.onnx` (`0.121 ms`/step). |
 | 2026-12-02 | Setup Collaborazione & GitHub | Aggiunti `LEGGERE.md`, `README.md`, `pyproject.toml` (`ruff` + `pytest`), `scripts/bootstrap.sh`, `.vscode/` e `.github/` (CI + PR template); creato repository pubblico su GitHub e pushato il branch `main`. |
+| 2026-12-02 | Fase 2 | Fix `architecture.md`; creati e compilati `booster_k1_interfaces` (5 `.msg`) e `booster_k1_description` (`k1_22dof_gazebo.urdf.xacro` + `ros2_controllers.yaml` @ 500 Hz, validati con `check_urdf` e `gz sdf -p`). |

@@ -87,13 +87,20 @@ cd Booster_K1_ROS2_Gazebo
 > **Non creare mai `.venv` con una versione diversa da Python 3.14 né senza `--system-site-packages`**, altrimenti `import rclpy` o `import cv_bridge` falliranno. Usa sempre `./scripts/bootstrap.sh`.
 
 ### 3. Comandi da eseguire in ogni nuovo terminale
-Prima di compilare o eseguire codice ROS 2 / Python:
+Prima di compilare o eseguire codice ROS 2 / Python in **Bash**:
 ```bash
 source /opt/ros/lyrical/setup.bash
 source .venv/bin/activate
-# Dalla Fase 2 in poi (quando avremo compilato i pacchetti con colcon build):
-# source install/setup.bash
+source install/setup.bash
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+```
+
+Se invece usi la shell **`fish`**, usa i rispettivi script `.fish` (non quelli `.bash`):
+```fish
+source /opt/ros/lyrical/setup.fish
+source .venv/bin/activate.fish
+source install/setup.fish
+set -gx ROS_AUTOMATIC_DISCOVERY_RANGE LOCALHOST
 ```
 
 > [!WARNING]
@@ -102,8 +109,8 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 > Tieni sempre impostata `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` (puoi anche aggiungerla al tuo `~/.bashrc` durante lo sviluppo locale).
 
 ### 4. VS Code e visualizzazione di `architecture.md`
-- Il grafico dentro [`architecture.md`](./architecture.md) non si vedeva nella Markdown Preview di VS Code (`Ctrl+Shift+V`) per due motivi:
-  1. Il file usa ancora la sintassi `:::mermaid ... :::` invece di ```` ```mermaid ... ``` ```` (e ha degli spazi dopo `-->` in un paio di frecce). **Verrà corretto all'inizio della Fase 2.**
+- Il grafico dentro [`architecture.md`](./architecture.md) inizialmente non si vedeva nella Markdown Preview di VS Code (`Ctrl+Shift+V`) per due motivi:
+  1. Il file usava la sintassi non standard `:::mermaid ... :::` e spazi extra dopo `-->`. **È già stato corretto nella Fase 2** (vedi Sezione 5.1).
   2. VS Code moderno (`1.104+` / `1.148+`) ha già il **supporto Mermaid integrato nativamente**: se hai installata la vecchia estensione **`bierner.markdown-mermaid`** (ora deprecata), **disinstallala** perché va in conflitto con il renderer nativo. Assicurati inoltre che la cartella del progetto sia marcata come *Trusted* (*Workspace Trust*).
 
 ### 5. Workflow Git per lavorare insieme senza conflitti
@@ -128,9 +135,94 @@ Usiamo **GitHub Flow** (semplice e pulito):
 ## 4. Cosa c'è ancora da fare (Prossime Fasi)
 
 Tutte le fasi dettagliate sono in [`PLAN.md`](./PLAN.md) e tracciate in [`PROGRES.md`](./PROGRES.md):
-- **Fase 2**: Fix `architecture.md`, creazione messaggi `booster_k1_interfaces` e `booster_k1_description` (URDF Xacro per Gazebo + `ros2_control` + camera RGB-D + IMU).
+- ~~**Fase 2**: Fix `architecture.md`, creazione messaggi `booster_k1_interfaces` e `booster_k1_description`~~ *(Completata — spiegata nei minimi dettagli nella Sezione 5 qui sotto)*.
 - **Fase 3**: Pacchetto `booster_k1_sim` (mondo `k1_arena.sdf`, bridge C++, FastDDS SHM, `bringup.launch.py`).
 - **Fase 4**: Layer `SIM_ROB` (`RobotBody`: `k1_config`, `fast_math` Numba, `rl_onnx_controller`, `pinocchio_controller`).
 - **Fase 5**: `Middle layer` (`Perceptor`: OpenCV RGB-D, `state_estimator`, `perceptor_node`).
 - **Fase 6**: `Controller` (`Brain` con `py_trees`, Dashboard Web FastAPI/WebSocket `UserInterface` + script esempio).
 - **Fase 7**: Build completo `colcon`, test `pytest` e verifica end-to-end in Gazebo Sim 10.
+
+---
+
+## 5. Spiegazione Dettagliata della Fase 2 (Cosa è stato fatto e Perché)
+
+Nella **Fase 2** abbiamo costruito tutte le fondamenta ROS 2 su cui poggeranno il simulatore (Fase 3) e i nodi di controllo/visione/intelligenza (Fasi 4–6). Ecco esattamente **cosa** è stato modificato o creato e **perché** è stato progettato in questo modo.
+
+### 5.1 Fix di `architecture.md`
+
+- **Cosa è stato fatto**:
+  - Sostituiti i delimitatori `:::mermaid` / `:::` con il blocco fenced Markdown standard ```` ```mermaid ```` / ```` ``` ```` (e aggiunta la newline finale).
+  - Corretto il refuso `"Middel layer"` $\to$ `"Middle layer"`.
+  - Rimossi gli spazi superflui dopo `-->` negli archi `perceptor -->|"actuation_middle"| rob` e `perceptor -->|"percepts"| brain` (e gli spazi trailing sulle righe vuote).
+  - Aggiornato il nodo simulatore da `cop[("CoppeliaSim")]` a `gz[("GazeboSim")]` (inclusi gli archi `actuation_low`, `sensors_raw` e `class gz simnode`).
+- **Perché**:
+  1. `:::mermaid` non fa parte dello standard GitHub Flavored Markdown e impediva al renderer integrato di VS Code `1.148+` (e a GitHub) di mostrare il diagramma.
+  2. Il progetto gira su **Gazebo Sim 10 (DART)** e non su CoppeliaSim, quindi il diagramma architetturale ora riflette il sistema reale.
+
+### 5.2 Pacchetto `src/booster_k1_interfaces` (I 5 Messaggi ROS 2 Custom)
+
+- **Perché serve un pacchetto `ament_cmake` separato**:
+  1. **Vincolo tecnico di ROS 2 (`rosidl`)**: in ROS 2 non è possibile generare interfacce `.msg` dentro un pacchetto Python (`ament_python`, come sarà `booster_k1_control`). I file `.msg` devono stare in un pacchetto `ament_cmake` dedicato con `rosidl_default_generators`, `rosidl_default_runtime` e `<member_of_group>rosidl_interface_packages</member_of_group>` nel [`package.xml`](./src/booster_k1_interfaces/package.xml). Durante `colcon build`, ROS 2 compila automaticamente sia le struct C++ sia i binding Python importabili (`from booster_k1_interfaces.msg import ...`).
+  2. **Contratto unico fra i 3 livelli**: fissare i tipi di messaggio prima di scrivere i nodi garantisce che `Controller`, `Middle layer` e `SIM_ROB` usino esattamente gli stessi campi, nomi e unità di misura (metri, radianti, m/s, rad/s), permettendoci di sviluppare in parallelo su parti diverse senza conflitti.
+
+- **Cosa contiene ciascuno dei 5 file `.msg` in `src/booster_k1_interfaces/msg/` (e perché)**:
+  1. [`Goal.msg`](./src/booster_k1_interfaces/msg/Goal.msg) (`UserInterface -> Brain`, topic `/booster_k1/goal`):
+     - Definisce le costanti stringa ufficiali per le modalità (`MODE_STAND`, `MODE_WALK_VEL`, `MODE_GOTO_POSE`, `MODE_TRACK_TARGET`, `MODE_WAVE`, `MODE_KINEMATIC_POSE`, `MODE_ESTOP`) e per i due controller intercambiabili a runtime (`BACKEND_RL_ONNX="rl_onnx"`, `BACKEND_PINOCCHIO_PD="pinocchio_pd"`), evitando errori di battitura con stringhe hardcoded nel codice Python.
+     - Trasporta sia comandi di velocità planare `(vx, vy, wz)`, sia pose di navigazione 2D `(target_x, target_y, target_yaw)`, angoli testa `(head_yaw, head_pitch)`, offset altezza CoM (`com_height_offset`), target diretti dei 4 giunti braccia (`left_arm_q`, `right_arm_q`) o target cartesiano della mano destra nel frame del tronco (`right_hand_target_body`) per l'IK con Pinocchio.
+  2. [`BrainCommand.msg`](./src/booster_k1_interfaces/msg/BrainCommand.msg) (`Brain -> Perceptor`, topic `/booster_k1/commands`):
+     - Rappresenta l'**intento comportamentale grezzo** prodotto dal Behavior Tree (`py_trees` a 20 Hz): contiene `active_behavior`, `controller_backend`, `emergency_stop`, `enable_obstacle_slowdown`, `cmd_vx/cmd_vy/cmd_wz`, testa, `com_height_offset` e target braccia/IK.
+     - *Perché è separato da `ActuationMiddle`*: il `Brain` decide *cosa fare* (es. "avanza a 0.5 m/s verso il target"), ma non dovrebbe inviare scalini bruschi direttamente ai motori né occuparsi dei filtri di sicurezza reattiva.
+  3. [`Percepts.msg`](./src/booster_k1_interfaces/msg/Percepts.msg) (`Perceptor -> Brain`, topic `/booster_k1/percepts`):
+     - Riassume ciò che serve al Behavior Tree per decidere senza fargli elaborare immagini RGB-D o matrici cinematiche: posa planare stimata `(pose_x, pose_y, pose_yaw)`, assetto `(roll, pitch, yaw)`, altezza del Centro di Massa (`com_height`), flag anti-caduta `is_fallen`, stato del target visivo in coordinate corpo (`target_detected`, `target_pos_body`, `target_bearing_yaw`, `target_distance`) e distanze minime dagli ostacoli nei 3 settori orizzontali della depth map (`obstacle_dist_left`, `obstacle_dist_center`, `obstacle_dist_right`).
+  4. [`ActuationMiddle.msg`](./src/booster_k1_interfaces/msg/ActuationMiddle.msg) (`Perceptor -> RobotBody`, topic `/booster_k1/actuation_middle`):
+     - Contiene i comandi a 50 Hz **già profilati e messi in sicurezza** dal `Perceptor`: velocità `(vx, vy, wz)` filtrate con slew-rate limiting (rampe dolci di accelerazione, fondamentali per non far perdere l'equilibrio alla policy RL) e ridotte in presenza di ostacoli vicini, oltre a testa, `com_height_offset`, braccia/IK ed `emergency_stop`.
+  5. [`RobotSensors.msg`](./src/booster_k1_interfaces/msg/RobotSensors.msg) (`RobotBody -> Perceptor`, topic `/booster_k1/sensors`):
+     - Aggrega lo stato a basso livello con array a dimensione fissa di 22 elementi (`NUM_JOINTS=22`): `joint_names`, `joint_pos`, `joint_vel`, `joint_effort` già ordinati nell'**ordine canonico del Booster K1** (`2 testa + 4 braccio sx + 4 braccio dx + 6 gamba sx + 6 gamba dx`), più i dati IMU del tronco (`orientation`, `angular_velocity`, `linear_acceleration`), `base_pose`, `base_twist`, `active_backend`, `is_fallen` e la frequenza misurata del loop (`loop_rate_hz`).
+     - *Perché*: `RobotBody` riordina una sola volta i giunti che arrivano da Gazebo/ROS 2, così il `Middle layer` riceve vettori NumPy sempre coerenti senza dover rifare lookup per nome ad ogni step.
+
+### 5.3 Pacchetto `src/booster_k1_description` (Modello Xacro per Gazebo Sim 10, `ros2_control` e Sensori)
+
+- **Perché abbiamo affiancato [`k1_22dof_gazebo.urdf.xacro`](./src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro) invece di modificare `K1_22dof.urdf`**:
+  - L'URDF originale [`K1_22dof.urdf`](./src/booster_k1_description/urdf/K1_22dof.urdf) è rimasto **intatto**: è il modello puro usato da **Pinocchio 4.1.0** per cinematica, CoM, Jacobiani e IK.
+  - Per **Gazebo Sim 10** e **`robot_state_publisher`** abbiamo creato il pacchetto completo con [`package.xml`](./src/booster_k1_description/package.xml), [`CMakeLists.txt`](./src/booster_k1_description/CMakeLists.txt), [`config/ros2_controllers.yaml`](./src/booster_k1_description/config/ros2_controllers.yaml) e [`urdf/k1_22dof_gazebo.urdf.xacro`](./src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro).
+
+- **Le 5 scelte tecniche chiave dentro `k1_22dof_gazebo.urdf.xacro` e `ros2_controllers.yaml`**:
+  1. **Percorsi `package://` e materiali nominati**:
+     - Tutti i `<visual>` usano `package://booster_k1_description/meshes/...` (in `K1_22dof.urdf` erano relativi `meshes/...`, che Gazebo e RViz2 non trovano dal topic `/robot_description`).
+     - I materiali vuoti `<material name="">` sono stati sostituiti con due materiali globali nominati (`k1_silver` e `k1_logo_blue`), eliminando i warning del parser `urdfdom`.
+  2. **Collisioni 100% a primitive geometriche (zero mesh nelle `<collision>`)**:
+     - Tutte le 24 mesh `.STL` sono mantenute nei `<visual>` per l'estetica, ma **nessuna `<collision>` usa più mesh triangolari**.
+     - In particolare, le suole dei piedi (`left_ankle_roll_link` e `right_ankle_roll_link`) usano un `<box size="0.18 0.07 0.036"/>` centrato in `xyz="0.026 0 -0.02"` (conversione esatta in full-extents del box ufficiale in [`K1_22dof.xml`](./src/booster_k1_description/mjcf/K1_22dof.xml), dove MuJoCo usa half-extents `0.09 0.035 0.018`), con attrito e rigidezza di contatto `<mu1>1.0</mu1>`, `<mu2>1.0</mu2>`, `<kp>1000000.0</kp>`, `<kd>100.0</kd>`. Testa e avambracci usano sfere/cilindri leggeri.
+     - *Perché*: far collidere mesh `.STL` contro il pavimento a 500 Hz con DART su CPU laptop farebbe crollare il Real-Time Factor e introdurrebbe micro-rimbalzi ai piedi; con i box piatti il contatto piede-terreno è veloce, stabile e deterministico.
+  3. **Smorzamento giunti (`<dynamics damping="0.05" friction="0.01"/>`)**:
+     - Aggiunto a tutti i 22 giunti `revolute` per evitare oscillazioni numeriche ad alta frequenza nel risolutore DART quando le coppie sono basse.
+  4. **`gz_ros2_control` in modalità `effort` a 500 Hz + posa iniziale `default_joint_pos`**:
+     - [`config/ros2_controllers.yaml`](./src/booster_k1_description/config/ros2_controllers.yaml) imposta `controller_manager` a `update_rate: 500` con `joint_state_broadcaster` e `joint_effort_controller` (`forward_command_controller/ForwardCommandController` con `interface_name: effort`) sui 22 giunti nell'ordine canonico di `BoosterRobotics/booster_deploy`.
+     - *Perché `effort` e non `position`*: sia la policy RL ufficiale `k1_walk.onnx` sia il controller Pinocchio calcolano le coppie ai motori tramite legge PD $\boldsymbol{\tau} = \text{clip}(\mathbf{K}_p(\mathbf{q}_d - \mathbf{q}) - \mathbf{K}_d\dot{\mathbf{q}}, \pm\boldsymbol{\tau}_{\max})$ a 500 Hz, replicando fedelmente la fisica degli attuatori reali.
+     - *Perché `initial_value` su ogni `<state_interface name="position">`*: impostiamo i 22 giunti alla posa di camminata ufficiale di `K1WalkControllerCfg` (`shoulder_roll = ∓1.25`, `shoulder_pitch = 0.2`, `elbow_yaw = ∓0.5`, `hip_pitch = -0.15`, `knee_pitch = +0.30`, `ankle_pitch = -0.15`). In questo modo il robot nasce in Gazebo già con braccia lungo i fianchi, ginocchia leggermente flesse e suole parallele al terreno (`-0.15 + 0.30 - 0.15 = 0`), con il fondo del piede a `z = -0.547 m` dal `trunk` — perfetto per lo spawn a `z = 0.55 m` senza sprofondare né cadere in T-pose.
+  5. **Sensori integrati nel modello (`trunk_imu` a 500 Hz + `rgbd_camera` 320×240 @ 30 Hz)**:
+     - **`trunk_imu`** (`type="imu"`, topic `imu/data`, `update_rate=500`) sul `trunk`: fornisce quaternione, velocità angolare e accelerazione lineare allo stesso ritmo del loop PD per stimare l'orientamento e la gravità proiettata richieste da `k1_walk.onnx`.
+     - **`rgbd_camera`** (`type="rgbd_camera"`, topic `rgbd_camera`, `update_rate=30`, `320×240`, `FOV = 1.8326 rad ≈ 105°`, range `0.1–10.0 m`) su `aahead_pitch_link` con posa `0.053617 -0.0115 0.10231 0 0.264592 0`:
+       - *Perché questa posa*: nel `K1_22dof.urdf`, `head_realsense_rgb_link` usa la convenzione ottica ROS (`+Z` in avanti, inclinata di `~15.16°` verso il basso rispetto all'orizzonte), mentre Gazebo Sim 10 orienta i sensori camera lungo `+X` in avanti e `+Z` in alto. Impostando `pitch = 0.264592 rad` (`1.835388 - π/2`), il raggio di vista `+X` in Gazebo punta esattamente nella stessa direzione del raggio ottico della RealSense reale.
+       - *Perché `320×240 @ 30 Hz`*: è leggera per la GPU integrata Intel UHD 620 e più che sufficiente per rilevare target colorati e mappa di profondità degli ostacoli in OpenCV.
+
+### 5.4 Come compilare e verificare la Fase 2 sul tuo PC dopo `git pull`
+
+1. Aggiorna e compila entrambi i pacchetti (anche semplicemente rilanciando `./scripts/bootstrap.sh`, oppure manualmente):
+   ```bash
+   source /opt/ros/lyrical/setup.bash
+   source .venv/bin/activate
+   colcon build --symlink-install --packages-select booster_k1_interfaces booster_k1_description
+   source install/setup.bash
+   export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+   ```
+2. Controlla che i 5 messaggi custom siano visibili e importabili in Python 3.14:
+   ```bash
+   ros2 interface list | grep booster_k1_interfaces
+   python -c "from booster_k1_interfaces.msg import Goal, BrainCommand, Percepts, ActuationMiddle, RobotSensors; print('OK', RobotSensors.NUM_JOINTS)"
+   ```
+3. Controlla che lo Xacro si espanda in un URDF e in un SDF Gazebo validi:
+   ```bash
+   xacro src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro | check_urdf /dev/stdin
+   xacro src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro > /tmp/k1_test.urdf && gz sdf -p /tmp/k1_test.urdf > /dev/null && echo "SDF OK"
+   ```
