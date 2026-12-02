@@ -1,0 +1,24 @@
+# Python virtual environment & caches
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# ROS 2 colcon workspace artifacts
+build/
+install/
+log/
+
+# ROS 2 bags & Gazebo temp logs
+*.db3
+*.mcap
+.gz/
+
+# OS / Editor temporary files
+.DS_Store
+*~
+*.swp
