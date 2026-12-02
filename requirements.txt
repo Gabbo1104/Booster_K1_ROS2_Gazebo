@@ -1,0 +1,12 @@
+onnxruntime
+onnx
+pin
+numba
+scipy
+py-trees
+fastapi
+uvicorn
+uvloop
+websockets
+pytest
+httpx
