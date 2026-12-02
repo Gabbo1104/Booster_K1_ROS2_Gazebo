@@ -41,3 +41,4 @@
 | Data | Fase | Dettaglio |
 | :--- | :--- | :--- |
 | 2026-12-02 | Fase 0 & Fase 1 | Creati `PLAN.md`, `PROGRES.md`, `.gitignore`, `requirements.txt`, `scripts/export_k1_onnx.py`; configurato `.venv` Python 3.14 con `uv`; scaricati URDF/MJCF/52 STL del Booster K1 e convertita `k1_walk.pt` in `k1_walk.onnx` (`0.121 ms`/step). |
+| 2026-12-02 | Setup Collaborazione & GitHub | Aggiunti `LEGGERE.md`, `README.md`, `pyproject.toml` (`ruff` + `pytest`), `scripts/bootstrap.sh`, `.vscode/` e `.github/` (CI + PR template); creato repository pubblico su GitHub e pushato il branch `main`. |

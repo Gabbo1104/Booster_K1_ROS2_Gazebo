@@ -10,3 +10,4 @@ uvloop
 websockets
 pytest
 httpx
+ruff

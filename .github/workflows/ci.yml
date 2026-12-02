@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python 3.14
+        run: uv python install 3.14
+
+      - name: Run Ruff lint check
+        run: uvx ruff check scripts/ src/
+
+      - name: Validate URDF/XML syntax and ONNX model
+        run: |
+          uv run --no-project --python 3.14 --with onnx python -c "
+          import glob, pathlib, xml.etree.ElementTree as ET
+          import onnx
+
+          xml_files = sorted(glob.glob('src/**/*.urdf', recursive=True) + glob.glob('src/**/*.xml', recursive=True))
+          assert xml_files, 'No URDF/XML files found under src/'
+          for path in xml_files:
+              ET.parse(path)
+              print(f'XML OK: {path}')
+
+          onnx_path = pathlib.Path('src/booster_k1_control/models/k1_walk.onnx')
+          assert onnx_path.is_file(), f'Missing ONNX model: {onnx_path}'
+          model = onnx.load(str(onnx_path))
+          onnx.checker.check_model(model)
+          print(f'ONNX OK: {onnx_path}')
+          "

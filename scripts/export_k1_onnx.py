@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import numpy as np
 import onnx
@@ -32,7 +32,7 @@ def _build_eager_mlp_from_actor(actor: torch.jit.ScriptModule) -> torch.nn.Modul
     print("Actor params:", {k: tuple(v.shape) for k, v in params.items()})
     print("Actor buffers:", {k: tuple(v.shape) for k, v in buffers.items()})
 
-    # Detect standard sequential MLP (mlp.0, mlp.2, ...) with optional normalizer (normalizer._mean / _std)
+    # Detect sequential MLP (mlp.0, mlp.2, ...) with optional normalizer (_mean/_std)
     class EagerActor(torch.nn.Module):
         def __init__(self) -> None:
             super().__init__()
@@ -40,7 +40,9 @@ def _build_eager_mlp_from_actor(actor: torch.jit.ScriptModule) -> torch.nn.Modul
             self.has_norm = has_norm
             if has_norm:
                 mean_key = next(k for k in buffers if "mean" in k.lower())
-                var_or_std_key = next(k for k in buffers if "std" in k.lower() or "var" in k.lower())
+                var_or_std_key = next(
+                    k for k in buffers if "std" in k.lower() or "var" in k.lower()
+                )
                 self.register_buffer("mean", buffers[mean_key].detach().clone().float())
                 scale = buffers[var_or_std_key].detach().clone().float()
                 if "var" in var_or_std_key.lower():
@@ -48,11 +50,13 @@ def _build_eager_mlp_from_actor(actor: torch.jit.ScriptModule) -> torch.nn.Modul
                 self.register_buffer("std", scale)
 
             # Collect linear layers sorted by index
-            layer_indices = sorted({
-                int(k.split(".")[1])
-                for k in params
-                if k.endswith(".weight") and k.split(".")[1].isdigit()
-            })
+            layer_indices = sorted(
+                {
+                    int(k.split(".")[1])
+                    for k in params
+                    if k.endswith(".weight") and k.split(".")[1].isdigit()
+                }
+            )
             layers: list[torch.nn.Module] = []
             act_cls: type[torch.nn.Module] = torch.nn.ELU
             if "relu" in code_str.lower() and "elu" not in code_str.lower():
