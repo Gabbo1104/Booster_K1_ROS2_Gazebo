@@ -1,5 +1,8 @@
 # Profiled & safe mid-level commands sent from Perceptor -> RobotBody (/booster_k1/actuation_middle)
 
+string BACKEND_RL_ONNX="rl_onnx"
+string BACKEND_PINOCCHIO_PD="pinocchio_pd"
+
 std_msgs/Header header
 
 string controller_backend "rl_onnx"

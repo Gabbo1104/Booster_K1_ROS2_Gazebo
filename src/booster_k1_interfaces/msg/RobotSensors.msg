@@ -2,10 +2,12 @@
 
 uint8 NUM_JOINTS=22
 
+string BACKEND_RL_ONNX="rl_onnx"
+string BACKEND_PINOCCHIO_PD="pinocchio_pd"
+
 std_msgs/Header header
 
 # Canonical 22-DoF joint order (2 head + 4 left arm + 4 right arm + 6 left leg + 6 right leg)
-string[22] joint_names
 float64[22] joint_pos
 float64[22] joint_vel
 float64[22] joint_effort

@@ -1,0 +1,30 @@
+# Gazebo Sim 10 <-> ROS 2 Lyrical parameter_bridge configuration
+# Note: /rgbd_camera/image and /rgbd_camera/depth_image are bridged by ros_gz_image/image_bridge.
+
+- ros_topic_name: "/clock"
+  gz_topic_name: "/clock"
+  ros_type_name: "rosgraph_msgs/msg/Clock"
+  gz_type_name: "gz.msgs.Clock"
+  lazy: false
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/imu/data"
+  gz_topic_name: "/imu/data"
+  ros_type_name: "sensor_msgs/msg/Imu"
+  gz_type_name: "gz.msgs.IMU"
+  lazy: false
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/rgbd_camera/camera_info"
+  gz_topic_name: "/rgbd_camera/camera_info"
+  ros_type_name: "sensor_msgs/msg/CameraInfo"
+  gz_type_name: "gz.msgs.CameraInfo"
+  lazy: false
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/booster_k1/odom"
+  gz_topic_name: "/booster_k1/odom"
+  ros_type_name: "nav_msgs/msg/Odometry"
+  gz_type_name: "gz.msgs.Odometry"
+  lazy: false
+  direction: GZ_TO_ROS

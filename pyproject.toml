@@ -7,4 +7,4 @@ extend-exclude = ["build", "install", "log", ".venv"]
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
-testpaths = ["src/booster_k1_control/test"]
+testpaths = ["tests"]

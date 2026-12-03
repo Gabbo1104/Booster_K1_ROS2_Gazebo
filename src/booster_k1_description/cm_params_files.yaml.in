@@ -1,0 +1,8 @@
+controller_manager:
+  ros__parameters:
+    joint_state_broadcaster:
+      params_file:
+        - "@INSTALLED_CONTROLLERS_YAML@"
+    joint_effort_controller:
+      params_file:
+        - "@INSTALLED_CONTROLLERS_YAML@"

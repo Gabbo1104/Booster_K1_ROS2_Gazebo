@@ -1,5 +1,8 @@
 # Behavioral intent sent from Brain -> Perceptor (/booster_k1/commands)
 
+string BACKEND_RL_ONNX="rl_onnx"
+string BACKEND_PINOCCHIO_PD="pinocchio_pd"
+
 std_msgs/Header header
 
 string active_behavior "stand"
