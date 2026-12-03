@@ -7,10 +7,10 @@
 ## Stato Attuale delle Fasi
 
 - [x] **Fase 0 — Analisi Ambiente, Diagnosi Mermaid VS Code, Pianificazione & Setup Git**
-  - Sistema rilevato: Ubuntu 26.04.1 LTS, **ROS 2 Lyrical** (`/opt/ros/lyrical`, Python 3.14), **Gazebo Sim 10.7.0**, CPU Intel WhiskeyLake-U / Intel UHD Graphics 620.
+  - Sistema rilevato: Ubuntu 26.04.1 LTS, **ROS 2 Lyrical** (`/opt/ros/lyrical`, Python 3.14), **Gazebo Sim 10.5.0**, CPU Intel WhiskeyLake-U / Intel UHD Graphics 620.
   - Individuata causa mancata preview Mermaid in [`architecture.md`](./architecture.md): sintassi `:::mermaid` non standard, spazi sulle frecce (`--> |...|`) e conflitto in VS Code tra `bierner.markdown-mermaid` (deprecata), `vstirbu.vscode-mermaid-preview` e il supporto Mermaid nativo integrato in VS Code `1.148.0`.
   - Creato [`PLAN.md`](./PLAN.md) con l'architettura completa e le specifiche dei 4 pacchetti ROS 2.
-  - Inizializzato repository Git locale sul branch `main` con [`.gitignore`](./.gitignore) pronto per GitHub e commit baseline (`da93234`) dell'originale [`architecture.md`](./architecture.md).
+  - Inizializzato repository Git locale sul branch `main` con [`.gitignore`](./.gitignore) pronto per GitHub e commit baseline (`beb6f62`) dell'originale [`architecture.md`](./architecture.md).
 
 - [x] **Fase 1 — Ambiente `.venv` Python 3.14 (`uv pip install`), Asset Ufficiali Booster K1 & Export Policy ONNX**
   - Ricreato `.venv` su **Python 3.14.4** con `--system-site-packages` e installati 50 pacchetti tramite `uv pip install -r requirements.txt` (vedi [`requirements.txt`](./requirements.txt)).
@@ -54,3 +54,4 @@
 | 2026-12-02 | Setup Collaborazione & GitHub | Aggiunti `LEGGERE.md`, `README.md`, `pyproject.toml` (`ruff` + `pytest`), `scripts/bootstrap.sh`, `.vscode/` e `.github/` (CI + PR template); creato repository pubblico su GitHub e pushato il branch `main`. |
 | 2026-12-02 | Fase 2 | Fix `architecture.md`; creati e compilati `booster_k1_interfaces` (5 `.msg`) e `booster_k1_description` (`k1_22dof_gazebo.urdf.xacro` + `ros2_controllers.yaml` @ 500 Hz, validati con `check_urdf` e `gz sdf -p`). |
 | 2026-12-03 | Fase 3 | Creato e verificato `booster_k1_sim` (`k1_arena.sdf` DART 500 Hz, `ros_gz_bridge.yaml`, `fastdds_shm.xml`, `bringup.launch.py`); test headless Gazebo Sim 10 superato (`499.7 Hz` joint states, `500.0 Hz` IMU, RGB-D `320x240`, `12/12` `colcon test`). |
+| 2026-12-03 | Bugfix Audit Codebase | Risolti tutti i 13 bug individuati su Fasi 0–3 (`cm_params_files.yaml`, `export_k1_onnx.py` PEP 723 + fix ReLU/MLP, hook `GZ_SIM_RESOURCE_PATH`, CI completa + `pytest`, `OdometryPublisher` `/booster_k1/odom`, `<frame_id>`, `spawn_z=0.555`, ordine canonico `joint_state_broadcaster`, pinning `requirements.txt`, sync docs) e creato [`RISOLUZIONE_BUG.md`](./RISOLUZIONE_BUG.md). |

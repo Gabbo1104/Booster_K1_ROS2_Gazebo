@@ -39,10 +39,16 @@ def _build_runtime_actions(context, *args, **kwargs):
 
     xacro_path = os.path.join(pkg_description, "urdf", "k1_22dof_gazebo.urdf.xacro")
     controllers_yaml_path = os.path.join(pkg_description, "config", "ros2_controllers.yaml")
+    cm_params_files_yaml_path = os.path.join(pkg_description, "cm_params_files.yaml")
     bridge_yaml_path = os.path.join(pkg_sim, "config", "ros_gz_bridge.yaml")
 
     robot_description_xml = subprocess.check_output(
-        ["xacro", xacro_path, f"controllers_yaml:={controllers_yaml_path}"],
+        [
+            "xacro",
+            xacro_path,
+            f"controllers_yaml:={controllers_yaml_path}",
+            f"cm_params_files_yaml:={cm_params_files_yaml_path}",
+        ],
         text=True,
     )
 
@@ -74,6 +80,8 @@ def _build_runtime_actions(context, *args, **kwargs):
         executable="parameter_bridge",
         name="ros_gz_bridge",
         output="screen",
+        sigterm_timeout="5",
+        sigkill_timeout="5",
         parameters=[
             {
                 "config_file": bridge_yaml_path,
@@ -87,6 +95,8 @@ def _build_runtime_actions(context, *args, **kwargs):
         executable="image_bridge",
         name="ros_gz_image",
         output="screen",
+        sigterm_timeout="5",
+        sigkill_timeout="5",
         arguments=["/rgbd_camera/image", "/rgbd_camera/depth_image"],
         parameters=[{"use_sim_time": use_sim_time}],
     )
@@ -112,28 +122,13 @@ def _build_runtime_actions(context, *args, **kwargs):
         ],
     )
 
-    jsb_spawner = Node(
+    controllers_spawner = Node(
         package="controller_manager",
         executable="spawner",
-        name="spawner_joint_state_broadcaster",
+        name="spawner_controllers",
         output="screen",
         arguments=[
             "joint_state_broadcaster",
-            "--controller-manager",
-            "/controller_manager",
-            "--param-file",
-            controllers_yaml_path,
-            "--controller-manager-timeout",
-            "30",
-        ],
-    )
-
-    jec_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        name="spawner_joint_effort_controller",
-        output="screen",
-        arguments=[
             "joint_effort_controller",
             "--controller-manager",
             "/controller_manager",
@@ -144,17 +139,10 @@ def _build_runtime_actions(context, *args, **kwargs):
         ],
     )
 
-    load_jsb_after_spawn = RegisterEventHandler(
+    load_controllers_after_spawn = RegisterEventHandler(
         OnProcessExit(
             target_action=spawn_robot,
-            on_exit=[jsb_spawner],
-        )
-    )
-
-    load_jec_after_jsb = RegisterEventHandler(
-        OnProcessExit(
-            target_action=jsb_spawner,
-            on_exit=[jec_spawner],
+            on_exit=[controllers_spawner],
         )
     )
 
@@ -164,8 +152,7 @@ def _build_runtime_actions(context, *args, **kwargs):
         ros_gz_bridge,
         ros_gz_image,
         spawn_robot,
-        load_jsb_after_spawn,
-        load_jec_after_jsb,
+        load_controllers_after_spawn,
     ]
 
     try:
@@ -231,7 +218,7 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "spawn_z",
-                default_value="0.55",
+                default_value="0.555",
                 description="Initial trunk spawn height [m] above ground plane.",
             ),
             DeclareLaunchArgument(

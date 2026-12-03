@@ -44,6 +44,9 @@ print('Import verificati con successo!')
 
 echo "[4/4] Controllo pacchetti ROS 2 in src/..."
 if find src -maxdepth 2 -name "package.xml" | grep -q .; then
+  set +u
+  source .venv/bin/activate
+  set -u
   colcon build --symlink-install
   echo "Build ROS 2 completata! Ricorda: source install/setup.bash"
 else
@@ -54,4 +57,5 @@ echo ""
 echo "Setup completato! In ogni nuovo terminale esegui:"
 echo "  source /opt/ros/lyrical/setup.bash"
 echo "  source .venv/bin/activate"
+echo "  source install/setup.bash"
 echo "  export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST"

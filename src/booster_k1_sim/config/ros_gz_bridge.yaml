@@ -22,9 +22,9 @@
   lazy: false
   direction: GZ_TO_ROS
 
-- ros_topic_name: "/booster_k1/sim_poses"
-  gz_topic_name: "/world/k1_arena/dynamic_pose/info"
-  ros_type_name: "tf2_msgs/msg/TFMessage"
-  gz_type_name: "gz.msgs.Pose_V"
-  lazy: true
+- ros_topic_name: "/booster_k1/odom"
+  gz_topic_name: "/booster_k1/odom"
+  ros_type_name: "nav_msgs/msg/Odometry"
+  gz_type_name: "gz.msgs.Odometry"
+  lazy: false
   direction: GZ_TO_ROS

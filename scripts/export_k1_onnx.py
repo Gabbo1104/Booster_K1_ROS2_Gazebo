@@ -1,19 +1,64 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.14"
+# dependencies = [
+#     "numpy>=2.5,<3.0",
+#     "onnx>=1.23,<2.0",
+#     "onnxruntime>=1.32,<2.0",
+#     "torch",
+# ]
+#
+# [[tool.uv.index]]
+# name = "pytorch-cpu"
+# url = "https://download.pytorch.org/whl/cpu"
+# explicit = true
+#
+# [tool.uv.sources]
+# torch = { index = "pytorch-cpu" }
+# ///
 """Export Booster K1 TorchScript walking policy (k1_walk.pt) to ONNX and validate."""
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import onnx
 import onnxruntime as ort
-import torch
+
+try:
+    import torch
+except ModuleNotFoundError:
+    torch = None  # type: ignore[assignment]
+
+if TYPE_CHECKING:
+    import torch as torch_typing
 
 
-def _infer_input_dim(actor: torch.nn.Module) -> int:
+def _detect_activation_name(code_str: str) -> str:
+    """Detect MLP activation function from TorchScript code using word boundaries."""
+    lowered = code_str.lower()
+    if re.search(r"\brelu\b", lowered):
+        return "relu"
+    if re.search(r"\bsilu\b", lowered):
+        return "silu"
+    if re.search(r"\btanh\b", lowered):
+        return "tanh"
+    if re.search(r"\belu\b", lowered):
+        return "elu"
+    return "elu"
+
+
+def _natural_layer_key(weight_key: str) -> tuple[int | str, ...]:
+    stem = weight_key.removesuffix(".weight")
+    return tuple(int(part) if part.isdigit() else part for part in stem.split("."))
+
+
+def _infer_input_dim(actor: torch_typing.nn.Module) -> int:
     for _, param in actor.named_parameters():
         if param.ndim == 2:
             return int(param.shape[1])
@@ -23,63 +68,70 @@ def _infer_input_dim(actor: torch.nn.Module) -> int:
     raise RuntimeError("Unable to infer actor input dimension from parameters/buffers")
 
 
-def _build_eager_mlp_from_actor(actor: torch.jit.ScriptModule) -> torch.nn.Module:
+def _build_eager_mlp_from_actor(actor: torch_typing.jit.ScriptModule) -> torch_typing.nn.Module:
     """Reconstruct an eager PyTorch module if TorchScript direct ONNX export is unsupported."""
+    assert torch is not None
     code_str = actor.code
     params = dict(actor.named_parameters())
     buffers = dict(actor.named_buffers())
+    all_tensors = {**buffers, **params}
     print("Actor TorchScript code:\n" + code_str)
     print("Actor params:", {k: tuple(v.shape) for k, v in params.items()})
     print("Actor buffers:", {k: tuple(v.shape) for k, v in buffers.items()})
 
-    # Detect sequential MLP (mlp.0, mlp.2, ...) with optional normalizer (_mean/_std)
+    act_map: dict[str, type[torch_typing.nn.Module]] = {
+        "elu": torch.nn.ELU,
+        "relu": torch.nn.ReLU,
+        "tanh": torch.nn.Tanh,
+        "silu": torch.nn.SiLU,
+    }
+    act_cls = act_map[_detect_activation_name(code_str)]
+
+    linear_weight_keys = sorted(
+        (
+            k
+            for k, v in params.items()
+            if k.endswith(".weight")
+            and v.ndim == 2
+            and f"{k.removesuffix('.weight')}.bias" in params
+        ),
+        key=_natural_layer_key,
+    )
+    if not linear_weight_keys:
+        raise RuntimeError("No Linear layers found in actor parameters")
+
     class EagerActor(torch.nn.Module):
         def __init__(self) -> None:
             super().__init__()
-            has_norm = any("normalizer" in k or "obs_rms" in k for k in {**params, **buffers})
-            self.has_norm = has_norm
-            if has_norm:
-                mean_key = next(k for k in buffers if "mean" in k.lower())
-                var_or_std_key = next(
-                    k for k in buffers if "std" in k.lower() or "var" in k.lower()
-                )
-                self.register_buffer("mean", buffers[mean_key].detach().clone().float())
-                scale = buffers[var_or_std_key].detach().clone().float()
+            mean_key = next((k for k in all_tensors if "mean" in k.lower()), None)
+            var_or_std_key = next(
+                (k for k in all_tensors if "std" in k.lower() or "var" in k.lower()),
+                None,
+            )
+            self.has_norm = mean_key is not None and var_or_std_key is not None
+            if self.has_norm:
+                assert mean_key is not None and var_or_std_key is not None
+                self.register_buffer("mean", all_tensors[mean_key].detach().clone().float())
+                scale = all_tensors[var_or_std_key].detach().clone().float()
                 if "var" in var_or_std_key.lower():
                     scale = torch.sqrt(scale + 1e-8)
                 self.register_buffer("std", scale)
 
-            # Collect linear layers sorted by index
-            layer_indices = sorted(
-                {
-                    int(k.split(".")[1])
-                    for k in params
-                    if k.endswith(".weight") and k.split(".")[1].isdigit()
-                }
-            )
-            layers: list[torch.nn.Module] = []
-            act_cls: type[torch.nn.Module] = torch.nn.ELU
-            if "relu" in code_str.lower() and "elu" not in code_str.lower():
-                act_cls = torch.nn.ReLU
-            elif "tanh" in code_str.lower() and "elu" not in code_str.lower():
-                act_cls = torch.nn.Tanh
-            elif "silu" in code_str.lower():
-                act_cls = torch.nn.SiLU
-
-            prefix = next(iter(k for k in params if k.endswith(".weight"))).split(".")[0]
-            for idx, layer_idx in enumerate(layer_indices):
-                w = params[f"{prefix}.{layer_idx}.weight"].detach().clone().float()
-                b = params[f"{prefix}.{layer_idx}.bias"].detach().clone().float()
+            layers: list[torch_typing.nn.Module] = []
+            for idx, weight_key in enumerate(linear_weight_keys):
+                bias_key = f"{weight_key.removesuffix('.weight')}.bias"
+                w = params[weight_key].detach().clone().float()
+                b = params[bias_key].detach().clone().float()
                 lin = torch.nn.Linear(w.shape[1], w.shape[0])
                 with torch.no_grad():
                     lin.weight.copy_(w)
                     lin.bias.copy_(b)
                 layers.append(lin)
-                if idx < len(layer_indices) - 1:
+                if idx < len(linear_weight_keys) - 1:
                     layers.append(act_cls())
             self.net = torch.nn.Sequential(*layers)
 
-        def forward(self, obs: torch.Tensor) -> torch.Tensor:
+        def forward(self, obs: torch_typing.Tensor) -> torch_typing.Tensor:
             x = obs
             if self.has_norm:
                 x = (x - self.mean) / torch.clamp(self.std, min=1e-6)
@@ -89,6 +141,12 @@ def _build_eager_mlp_from_actor(actor: torch.jit.ScriptModule) -> torch.nn.Modul
 
 
 def export_and_validate(pt_path: Path, onnx_path: Path) -> None:
+    if torch is None:
+        raise RuntimeError(
+            "PyTorch non è installato nell'ambiente corrente (.venv di runtime). "
+            "Esegui questo script con: uv run scripts/export_k1_onnx.py"
+        )
+
     if not pt_path.is_file():
         raise FileNotFoundError(f"TorchScript checkpoint not found: {pt_path}")
 
@@ -181,7 +239,11 @@ def main() -> int:
         help="Output ONNX model path",
     )
     args = parser.parse_args()
-    export_and_validate(args.pt, args.onnx)
+    try:
+        export_and_validate(args.pt, args.onnx)
+    except Exception as exc:
+        print(f"ERRORE: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

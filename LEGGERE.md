@@ -21,9 +21,9 @@ L'architettura software segue i 3 livelli definiti in [`architecture.md`](./arch
 
 ---
 
-## 2. Tutto quello che è stato fatto finora (Fasi 0 e 1)
+## 2. Fondamenta dello Stack e Asset (Fasi 0 e 1)
 
-Al momento sono state completate le **Fasi 0 e 1** (setup ambiente, librerie, asset ufficiali del robot, policy di camminata ONNX e configurazione Git/GitHub):
+Lo stato aggiornato di tutte le fasi è tracciato in [`PROGRES.md`](./PROGRES.md). Qui di seguito trovi i dettagli dell'ambiente di base e degli asset scaricati nelle fasi iniziali:
 
 ### A. Stack Python 3.14 ad alte prestazioni (`requirements.txt` & `pyproject.toml`)
 Tutte le librerie core sono state scelte e verificate insieme a **ROS 2 Lyrical** (`rclpy`, `cv_bridge`, `cv2 4.10.0`):
@@ -177,8 +177,8 @@ Nella **Fase 2** abbiamo costruito tutte le fondamenta ROS 2 su cui poggeranno i
   4. [`ActuationMiddle.msg`](./src/booster_k1_interfaces/msg/ActuationMiddle.msg) (`Perceptor -> RobotBody`, topic `/booster_k1/actuation_middle`):
      - Contiene i comandi a 50 Hz **già profilati e messi in sicurezza** dal `Perceptor`: velocità `(vx, vy, wz)` filtrate con slew-rate limiting (rampe dolci di accelerazione, fondamentali per non far perdere l'equilibrio alla policy RL) e ridotte in presenza di ostacoli vicini, oltre a testa, `com_height_offset`, braccia/IK ed `emergency_stop`.
   5. [`RobotSensors.msg`](./src/booster_k1_interfaces/msg/RobotSensors.msg) (`RobotBody -> Perceptor`, topic `/booster_k1/sensors`):
-     - Aggrega lo stato a basso livello con array a dimensione fissa di 22 elementi (`NUM_JOINTS=22`): `joint_names`, `joint_pos`, `joint_vel`, `joint_effort` già ordinati nell'**ordine canonico del Booster K1** (`2 testa + 4 braccio sx + 4 braccio dx + 6 gamba sx + 6 gamba dx`), più i dati IMU del tronco (`orientation`, `angular_velocity`, `linear_acceleration`), `base_pose`, `base_twist`, `active_backend`, `is_fallen` e la frequenza misurata del loop (`loop_rate_hz`).
-     - *Perché*: `RobotBody` riordina una sola volta i giunti che arrivano da Gazebo/ROS 2, così il `Middle layer` riceve vettori NumPy sempre coerenti senza dover rifare lookup per nome ad ogni step.
+     - Aggrega lo stato a basso livello con array a dimensione fissa di 22 elementi (`NUM_JOINTS=22`): `joint_pos`, `joint_vel`, `joint_effort` già ordinati nell'**ordine canonico del Booster K1** (`2 testa + 4 braccio sx + 4 braccio dx + 6 gamba sx + 6 gamba dx`), oltre alle costanti `BACKEND_*`, i dati IMU del tronco (`orientation`, `angular_velocity`, `linear_acceleration`), `base_pose`, `base_twist`, `active_backend`, `is_fallen` e la frequenza misurata del loop (`loop_rate_hz`).
+     - *Perché*: `RobotBody` riordina una sola volta i giunti che arrivano da Gazebo/ROS 2 secondo l'ordine canonico, così il `Middle layer` riceve vettori NumPy sempre coerenti senza dover serializzare 22 stringhe o rifare lookup per nome ad ogni step.
 
 ### 5.3 Pacchetto `src/booster_k1_description` (Modello Xacro per Gazebo Sim 10, `ros2_control` e Sensori)
 
@@ -199,9 +199,10 @@ Nella **Fase 2** abbiamo costruito tutte le fondamenta ROS 2 su cui poggeranno i
   4. **`gz_ros2_control` in modalità `effort` a 500 Hz + posa iniziale `default_joint_pos`**:
      - [`config/ros2_controllers.yaml`](./src/booster_k1_description/config/ros2_controllers.yaml) imposta `controller_manager` a `update_rate: 500` con `joint_state_broadcaster` e `joint_effort_controller` (`forward_command_controller/ForwardCommandController` con `interface_name: effort`) sui 22 giunti nell'ordine canonico di `BoosterRobotics/booster_deploy`.
      - *Perché `effort` e non `position`*: sia la policy RL ufficiale `k1_walk.onnx` sia il controller Pinocchio calcolano le coppie ai motori tramite legge PD $\boldsymbol{\tau} = \text{clip}(\mathbf{K}_p(\mathbf{q}_d - \mathbf{q}) - \mathbf{K}_d\dot{\mathbf{q}}, \pm\boldsymbol{\tau}_{\max})$ a 500 Hz, replicando fedelmente la fisica degli attuatori reali.
-     - *Perché `initial_value` su ogni `<state_interface name="position">`*: impostiamo i 22 giunti alla posa di camminata ufficiale di `K1WalkControllerCfg` (`shoulder_roll = ∓1.25`, `shoulder_pitch = 0.2`, `elbow_yaw = ∓0.5`, `hip_pitch = -0.15`, `knee_pitch = +0.30`, `ankle_pitch = -0.15`). In questo modo il robot nasce in Gazebo già con braccia lungo i fianchi, ginocchia leggermente flesse e suole parallele al terreno (`-0.15 + 0.30 - 0.15 = 0`), con il fondo del piede a `z = -0.547 m` dal `trunk` — perfetto per lo spawn a `z = 0.55 m` senza sprofondare né cadere in T-pose.
-  5. **Sensori integrati nel modello (`trunk_imu` a 500 Hz + `rgbd_camera` 320×240 @ 30 Hz)**:
-     - **`trunk_imu`** (`type="imu"`, topic `imu/data`, `update_rate=500`) sul `trunk`: fornisce quaternione, velocità angolare e accelerazione lineare allo stesso ritmo del loop PD per stimare l'orientamento e la gravità proiettata richieste da `k1_walk.onnx`.
+     - *Perché `initial_value` su ogni `<state_interface name="position">`*: impostiamo i 22 giunti alla posa di camminata ufficiale di `K1WalkControllerCfg` (`shoulder_roll = ∓1.25`, `shoulder_pitch = 0.2`, `elbow_yaw = ∓0.5`, `hip_pitch = -0.15`, `knee_pitch = +0.30`, `ankle_pitch = -0.15`). In questo modo il robot nasce in Gazebo già con braccia lungo i fianchi, ginocchia leggermente flesse e suole parallele al terreno (`-0.15 + 0.30 - 0.15 = 0`), con il fondo del piede a `z = -0.547 m` dal `trunk` — perfetto per lo spawn a `z = 0.555 m` senza sprofondare né cadere in T-pose.
+  5. **Sensori integrati nel modello (`trunk_imu` a 500 Hz + `rgbd_camera` 320×240 @ 30 Hz + `OdometryPublisher` 3D)**:
+     - **`trunk_imu`** (`type="imu"`, topic `imu/data`, `update_rate=500`, `<frame_id>trunk</frame_id>`) sul `trunk` (dichiarata anche dentro `<ros2_control>`): fornisce quaternione, velocità angolare e accelerazione lineare allo stesso ritmo del loop PD per stimare l'orientamento e la gravità proiettata richieste da `k1_walk.onnx`.
+     - **`OdometryPublisher`** (`gz-sim-odometry-publisher-system` su `/booster_k1/odom` @ 200 Hz, `odom -> trunk`, `dimensions=3`): pubblica posa e twist 3D ground-truth del tronco.
      - **`rgbd_camera`** (`type="rgbd_camera"`, topic `rgbd_camera`, `update_rate=30`, `320×240`, `FOV = 1.8326 rad ≈ 105°`, range `0.1–10.0 m`) su `aahead_pitch_link` con posa `0.053617 -0.0115 0.10231 0 0.264592 0`:
        - *Perché questa posa*: nel `K1_22dof.urdf`, `head_realsense_rgb_link` usa la convenzione ottica ROS (`+Z` in avanti, inclinata di `~15.16°` verso il basso rispetto all'orizzonte), mentre Gazebo Sim 10 orienta i sensori camera lungo `+X` in avanti e `+Z` in alto. Impostando `pitch = 0.264592 rad` (`1.835388 - π/2`), il raggio di vista `+X` in Gazebo punta esattamente nella stessa direzione del raggio ottico della RealSense reale.
        - *Perché `320×240 @ 30 Hz`*: è leggera per la GPU integrata Intel UHD 620 e più che sufficiente per rilevare target colorati e mappa di profondità degli ostacoli in OpenCV.
@@ -240,13 +241,13 @@ Nella **Fase 3** abbiamo collegato il modello Xacro della Fase 2 a **Gazebo Sim 
    - **6 System Plugin di Gazebo Sim 10**: `Physics`, `UserCommands`, `SceneBroadcaster`, `Imu` (per `/imu/data`), `Sensors` con `ogre2` (per `rgbd_camera`) e `Contact`.
    - **Scena di test**: `ground_plane` 30×30 m (`mu=mu2=1.0`, `kp=1e6`, `kd=100`), sfera target rossa `red_target_ball` (`pose="2.0 0.35 0.45"`, `r=0.15 m`) per la segmentazione HSV, tre ostacoli di colori freddi (`obstacle_pillar_left`, `obstacle_box_right`, `obstacle_box_center_far`) e quattro cordoli perimetrali a `±6.0 m`.
 2. [`config/ros_gz_bridge.yaml`](./src/booster_k1_sim/config/ros_gz_bridge.yaml) & `ros_gz_image`:
-   - `parameter_bridge` gestisce `/clock`, `/imu/data`, `/rgbd_camera/camera_info` (con `lazy: false`) e `/booster_k1/sim_poses` (`/world/k1_arena/dynamic_pose/info`, `lazy: true`).
+   - `parameter_bridge` gestisce `/clock`, `/imu/data`, `/rgbd_camera/camera_info` e `/booster_k1/odom` (`nav_msgs/msg/Odometry` dal plugin `OdometryPublisher`).
    - I due flussi pesanti `/rgbd_camera/image` e `/rgbd_camera/depth_image` vengono gestiti separatamente dal nodo C++ `ros_gz_image/image_bridge`, evitando duplicazioni e riducendo l'overhead di trasporto.
 3. [`config/fastdds_shm.xml`](./src/booster_k1_sim/config/fastdds_shm.xml):
    - Profilo XML per **FastDDS 3.6** che attiva il trasporto **Shared Memory (`SHM`, 16 MB)** più fallback `UDPv4` su `127.0.0.1`, caricato via `FASTDDS_DEFAULT_PROFILES_FILE`.
 4. [`launch/bringup.launch.py`](./src/booster_k1_sim/launch/bringup.launch.py):
-   - Argomenti supportati: `headless:=true|false`, `controller:=rl_onnx|pinocchio_pd`, `web_port:=8080`, `use_sim_time:=true|false`, `use_fastdds_shm:=true|false`, `spawn_z:=0.55`, `world:=...`.
-   - Imposta `GZ_SIM_RESOURCE_PATH`, `GZ_SIM_SYSTEM_PLUGIN_PATH`, `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, espande lo Xacro, avvia Gazebo + `robot_state_publisher` + bridge + `ros_gz_sim/create`, e concatena `spawner` di `joint_state_broadcaster` e `joint_effort_controller` con `--param-file` verso [`ros2_controllers.yaml`](./src/booster_k1_description/config/ros2_controllers.yaml) (necessario in ROS 2 Lyrical affinché `ForwardCommandController` riceva la lista `joints`).
+   - Argomenti supportati: `headless:=true|false`, `controller:=rl_onnx|pinocchio_pd`, `web_port:=8080`, `use_sim_time:=true|false`, `use_fastdds_shm:=true|false`, `spawn_z:=0.555`, `world:=...`.
+   - Imposta `GZ_SIM_RESOURCE_PATH`, `GZ_SIM_SYSTEM_PLUGIN_PATH`, `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, espande lo Xacro (passando anche `cm_params_files_yaml` generato da [`cm_params_files.yaml.in`](./src/booster_k1_description/cm_params_files.yaml.in)), avvia Gazebo + `robot_state_publisher` + bridge + `ros_gz_sim/create`, e carica `joint_state_broadcaster` e `joint_effort_controller` con `--param-file` verso [`ros2_controllers.yaml`](./src/booster_k1_description/config/ros2_controllers.yaml).
 
 ### 6.2 Come compilare e avviare il simulatore (Fase 3)
 ```bash

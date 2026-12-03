@@ -17,6 +17,7 @@ In ogni nuovo terminale:
 ```bash
 source /opt/ros/lyrical/setup.bash
 source .venv/bin/activate
+source install/setup.bash
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 ```
 

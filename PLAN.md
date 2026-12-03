@@ -4,7 +4,7 @@
 
 Costruire un framework completo, modulare e ad altissime prestazioni per programmare il robot umanoide bipede **Booster K1 (22 DoF)** in **Python 3.14** su **ROS 2 Lyrical** e **Gazebo Sim 10 (`gz-sim`)**, rispettando fedelmente l'architettura a 3 livelli definita in [`architecture.md`](./architecture.md) (`Controller` $\leftrightarrow$ `Middle layer` $\leftrightarrow$ `SIM_ROB`) e correggendo il rendering Mermaid del file per VS Code.
 
-Poiché il sistema utilizza **Ubuntu 26.04 LTS**, **ROS 2 Lyrical** (`/opt/ros/lyrical`, compilato su Python 3.14), **Gazebo Sim 10.7.0**, CPU **Intel WhiskeyLake-U** e GPU integrata **Intel UHD Graphics 620** (senza GPU NVIDIA dedicata), ogni livello è progettato con librerie Python basate su core nativo C++/Rust/LLVM per mantenere un **Real-Time Factor (RTF)** elevato e latenze di controllo sub-millisecondo.
+Poiché il sistema utilizza **Ubuntu 26.04 LTS**, **ROS 2 Lyrical** (`/opt/ros/lyrical`, compilato su Python 3.14), **Gazebo Sim 10.5.0**, CPU **Intel WhiskeyLake-U** e GPU integrata **Intel UHD Graphics 620** (senza GPU NVIDIA dedicata), ogni livello è progettato con librerie Python basate su core nativo C++/Rust/LLVM per mantenere un **Real-Time Factor (RTF)** elevato e latenze di controllo sub-millisecondo.
 
 ---
 
@@ -74,7 +74,7 @@ flowchart TB
 
 ### Fix Documentazione & Setup
 - **`architecture.md`**: sostituzione `:::mermaid ... :::` $\to$ ```` ```mermaid ... ``` ````, rimozione spazi anomali nelle frecce, correzione `"Middle layer"`, aggiornamento `CoppeliaSim` $\to$ `GazeboSim`, oltre alla pulizia dell'estensione VS Code deprecata `bierner.markdown-mermaid` (conflitto con il renderer nativo di VS Code `1.148`).
-- **`scripts/setup_env.sh`**, **`scripts/export_k1_onnx.py`**, **`scripts/run_all.sh`**, **`pyproject.toml`**, **`requirements.txt`**.
+- **`scripts/bootstrap.sh`**, **`scripts/export_k1_onnx.py`**, **`pyproject.toml`**, **`requirements.txt`**.
 
 ### Pacchetto 1: `src/booster_k1_interfaces` (`ament_cmake`)
 - `msg/Goal.msg`: modalità (`stand`, `walk_vel`, `goto_pose`, `track_target`, `wave`, `kinematic_pose`, `estop`), backend (`rl_onnx` | `pinocchio_pd`), velocità/posa target, angoli testa e target braccia.
@@ -91,7 +91,7 @@ flowchart TB
 ### Pacchetto 3: `src/booster_k1_sim` (`ament_cmake`)
 - `worlds/k1_arena.sdf`: arena leggera ottimizzata per Intel UHD 620 con sfera target colorata e ostacoli di test.
 - `config/ros_gz_bridge.yaml` & `config/fastdds_shm.xml`: bridge C++ Gazebo $\leftrightarrow$ ROS 2 e profilo FastDDS Shared Memory.
-- `launch/bringup.launch.py`: avvio unificato con argomenti `headless:=true|false`, `controller:=rl_onnx|pinocchio_pd`, `web_port:=8080` e spawn del Booster K1 a $z = 0.55\text{ m}$.
+- `launch/bringup.launch.py`: avvio unificato con argomenti `headless:=true|false`, `controller:=rl_onnx|pinocchio_pd`, `web_port:=8080` e spawn del Booster K1 a $z = 0.555\text{ m}$.
 
 ### Pacchetto 4: `src/booster_k1_control` (`ament_python`)
 - `common/`: `k1_config.py` (22 giunti, $K_p, K_d$, limiti coppia, mappe `real <-> sim`) e `fast_math.py` (`@numba.njit`).
