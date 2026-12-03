@@ -136,7 +136,7 @@ Usiamo **GitHub Flow** (semplice e pulito):
 
 Tutte le fasi dettagliate sono in [`PLAN.md`](./PLAN.md) e tracciate in [`PROGRES.md`](./PROGRES.md):
 - ~~**Fase 2**: Fix `architecture.md`, creazione messaggi `booster_k1_interfaces` e `booster_k1_description`~~ *(Completata — spiegata nei minimi dettagli nella Sezione 5 qui sotto)*.
-- **Fase 3**: Pacchetto `booster_k1_sim` (mondo `k1_arena.sdf`, bridge C++, FastDDS SHM, `bringup.launch.py`).
+- ~~**Fase 3**: Pacchetto `booster_k1_sim` (mondo `k1_arena.sdf`, bridge C++, FastDDS SHM, `bringup.launch.py`)~~ *(Completata — spiegata nei minimi dettagli nella Sezione 6 qui sotto)*.
 - **Fase 4**: Layer `SIM_ROB` (`RobotBody`: `k1_config`, `fast_math` Numba, `rl_onnx_controller`, `pinocchio_controller`).
 - **Fase 5**: `Middle layer` (`Perceptor`: OpenCV RGB-D, `state_estimator`, `perceptor_node`).
 - **Fase 6**: `Controller` (`Brain` con `py_trees`, Dashboard Web FastAPI/WebSocket `UserInterface` + script esempio).
@@ -226,3 +226,39 @@ Nella **Fase 2** abbiamo costruito tutte le fondamenta ROS 2 su cui poggeranno i
    xacro src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro | check_urdf /dev/stdin
    xacro src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro > /tmp/k1_test.urdf && gz sdf -p /tmp/k1_test.urdf > /dev/null && echo "SDF OK"
    ```
+
+---
+
+## 6. Spiegazione Dettagliata della Fase 3 (`booster_k1_sim`: Mondo, Bridge, FastDDS SHM & Bringup)
+
+Nella **Fase 3** abbiamo collegato il modello Xacro della Fase 2 a **Gazebo Sim 10** e ai bridge C++ di ROS 2 Lyrical, creando il pacchetto [`src/booster_k1_sim`](./src/booster_k1_sim):
+
+### 6.1 Struttura del pacchetto `src/booster_k1_sim`
+1. [`worlds/k1_arena.sdf`](./src/booster_k1_sim/worlds/k1_arena.sdf):
+   - **Fisica DART a 500 Hz** (`<max_step_size>0.002</max_step_size>`, `real_time_update_rate=500`) abbinata al `controller_manager` a 500 Hz.
+   - **Ottimizzazione per Intel UHD 620**: ombre disattivate (`<shadows>false</shadows>`, `<cast_shadows>false</cast_shadows>`) e sole primitive geometriche.
+   - **6 System Plugin di Gazebo Sim 10**: `Physics`, `UserCommands`, `SceneBroadcaster`, `Imu` (per `/imu/data`), `Sensors` con `ogre2` (per `rgbd_camera`) e `Contact`.
+   - **Scena di test**: `ground_plane` 30×30 m (`mu=mu2=1.0`, `kp=1e6`, `kd=100`), sfera target rossa `red_target_ball` (`pose="2.0 0.35 0.45"`, `r=0.15 m`) per la segmentazione HSV, tre ostacoli di colori freddi (`obstacle_pillar_left`, `obstacle_box_right`, `obstacle_box_center_far`) e quattro cordoli perimetrali a `±6.0 m`.
+2. [`config/ros_gz_bridge.yaml`](./src/booster_k1_sim/config/ros_gz_bridge.yaml) & `ros_gz_image`:
+   - `parameter_bridge` gestisce `/clock`, `/imu/data`, `/rgbd_camera/camera_info` (con `lazy: false`) e `/booster_k1/sim_poses` (`/world/k1_arena/dynamic_pose/info`, `lazy: true`).
+   - I due flussi pesanti `/rgbd_camera/image` e `/rgbd_camera/depth_image` vengono gestiti separatamente dal nodo C++ `ros_gz_image/image_bridge`, evitando duplicazioni e riducendo l'overhead di trasporto.
+3. [`config/fastdds_shm.xml`](./src/booster_k1_sim/config/fastdds_shm.xml):
+   - Profilo XML per **FastDDS 3.6** che attiva il trasporto **Shared Memory (`SHM`, 16 MB)** più fallback `UDPv4` su `127.0.0.1`, caricato via `FASTDDS_DEFAULT_PROFILES_FILE`.
+4. [`launch/bringup.launch.py`](./src/booster_k1_sim/launch/bringup.launch.py):
+   - Argomenti supportati: `headless:=true|false`, `controller:=rl_onnx|pinocchio_pd`, `web_port:=8080`, `use_sim_time:=true|false`, `use_fastdds_shm:=true|false`, `spawn_z:=0.55`, `world:=...`.
+   - Imposta `GZ_SIM_RESOURCE_PATH`, `GZ_SIM_SYSTEM_PLUGIN_PATH`, `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, espande lo Xacro, avvia Gazebo + `robot_state_publisher` + bridge + `ros_gz_sim/create`, e concatena `spawner` di `joint_state_broadcaster` e `joint_effort_controller` con `--param-file` verso [`ros2_controllers.yaml`](./src/booster_k1_description/config/ros2_controllers.yaml) (necessario in ROS 2 Lyrical affinché `ForwardCommandController` riceva la lista `joints`).
+
+### 6.2 Come compilare e avviare il simulatore (Fase 3)
+```bash
+source /opt/ros/lyrical/setup.bash
+source .venv/bin/activate
+colcon build --symlink-install
+source install/setup.bash
+export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+
+# Avvio con GUI Gazebo
+ros2 launch booster_k1_sim bringup.launch.py
+
+# Oppure avvio headless (senza finestra GUI)
+ros2 launch booster_k1_sim bringup.launch.py headless:=true
+```
