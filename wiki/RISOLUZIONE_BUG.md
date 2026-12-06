@@ -28,10 +28,10 @@ Documento di riepilogo di tutti i **13 bug** rilevati durante l'audit delle Fasi
 
 ### `gz_ros2_control` su ROS 2 Lyrical: fallimento in init di `joint_effort_controller` senza `--param-file` sullo `spawner`
 
-- **File coinvolti**: [`src/booster_k1_description/config/ros2_controllers.yaml`](./src/booster_k1_description/config/ros2_controllers.yaml), [`src/booster_k1_description/cm_params_files.yaml.in`](./src/booster_k1_description/cm_params_files.yaml.in), [`src/booster_k1_description/CMakeLists.txt`](./src/booster_k1_description/CMakeLists.txt), [`src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro`](./src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro), [`src/booster_k1_sim/launch/bringup.launch.py`](./src/booster_k1_sim/launch/bringup.launch.py).
+- **File coinvolti**: [`src/booster_k1_description/config/ros2_controllers.yaml`](../src/booster_k1_description/config/ros2_controllers.yaml), [`src/booster_k1_description/cm_params_files.yaml.in`](../src/booster_k1_description/cm_params_files.yaml.in), [`src/booster_k1_description/CMakeLists.txt`](../src/booster_k1_description/CMakeLists.txt), [`src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro`](../src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro), [`src/booster_k1_sim/launch/bringup.launch.py`](../src/booster_k1_sim/launch/bringup.launch.py).
 - **Problema riscontrato**: In ROS 2 Lyrical, `<parameters>` dentro `GazeboSimROS2ControlPlugin` passa `--params-file` solo al nodo `controller_manager` e non ai nodi dei singoli controller caricati dinamicamente (`'--ros-args --param use_sim_time:=true'`). Invocando `spawner joint_effort_controller` senza `--param-file` si ottiene `FATAL: Failed loading controller joint_effort_controller` (`parameter 'joints' is not initialized`). Inoltre, lanciare due `spawner` separati in sequenza introduceva un timeout di `10 s` sulla prima chiamata a `/controller_manager/list_controllers` (`+21.67 s` per attivare entrambi).
 - **Soluzione adottata**:
-  1. Generato via CMake `cm_params_files.yaml` (da [`cm_params_files.yaml.in`](./src/booster_k1_description/cm_params_files.yaml.in)) con `<controller>.params_file` per `joint_state_broadcaster` e `joint_effort_controller`, passato al plugin `GazeboSimROS2ControlPlugin` tramite un secondo `<parameters>$(arg cm_params_files_yaml)</parameters>`, così anche uno `spawner` lanciato manualmente senza `--param-file` riceve i parametri dal `controller_manager`.
+  1. Generato via CMake `cm_params_files.yaml` (da [`cm_params_files.yaml.in`](../src/booster_k1_description/cm_params_files.yaml.in)) con `<controller>.params_file` per `joint_state_broadcaster` e `joint_effort_controller`, passato al plugin `GazeboSimROS2ControlPlugin` tramite un secondo `<parameters>$(arg cm_params_files_yaml)</parameters>`, così anche uno `spawner` lanciato manualmente senza `--param-file` riceve i parametri dal `controller_manager`.
   2. Aggiunta la configurazione completa di `joint_state_broadcaster` in `ros2_controllers.yaml` e unificati i due spawner in un solo nodo `spawner` in `bringup.launch.py` con `--param-file` esplicito.
 
 **Codice precedente (`k1_22dof_gazebo.urdf.xacro` + `bringup.launch.py`):**
@@ -113,8 +113,8 @@ controller_manager:
 
 ### Crash immediato `ModuleNotFoundError: No module named 'torch'` in `scripts/export_k1_onnx.py`
 
-- **File coinvolto**: [`scripts/export_k1_onnx.py`](./scripts/export_k1_onnx.py).
-- **Problema riscontrato**: `import torch` era eseguito a livello di modulo (riga 13), mentre `torch` è intenzionalmente escluso da [`requirements.txt`](./requirements.txt) e [`scripts/bootstrap.sh`](./scripts/bootstrap.sh) ricrea `.venv` con `--clear`. Di conseguenza anche `python scripts/export_k1_onnx.py --help` o l'import del modulo nei test falliva immediatamente con `ModuleNotFoundError`.
+- **File coinvolto**: [`scripts/export_k1_onnx.py`](../scripts/export_k1_onnx.py).
+- **Problema riscontrato**: `import torch` era eseguito a livello di modulo (riga 13), mentre `torch` è intenzionalmente escluso da [`requirements.txt`](../requirements.txt) e [`scripts/bootstrap.sh`](../scripts/bootstrap.sh) ricrea `.venv` con `--clear`. Di conseguenza anche `python scripts/export_k1_onnx.py --help` o l'import del modulo nei test falliva immediatamente con `ModuleNotFoundError`.
 - **Soluzione adottata**: Aggiunto il blocco **PEP 723** (`# /// script`) con indice `pytorch-cpu` per esecuzione isolata con `uv run scripts/export_k1_onnx.py`; reso lazy/opzionale `import torch` usando `TYPE_CHECKING` per i type hints e gestita l'assenza in `export_and_validate()` con un messaggio esplicito su `stderr` e codice di uscita `1`.
 
 **Codice precedente (`scripts/export_k1_onnx.py`):**
@@ -178,7 +178,7 @@ def export_and_validate(pt_path: Path, onnx_path: Path) -> None:
 
 ### Dead code `"elu" not in "relu"` e parsing MLP fragile in `_build_eager_mlp_from_actor`
 
-- **File coinvolto**: [`scripts/export_k1_onnx.py`](./scripts/export_k1_onnx.py).
+- **File coinvolto**: [`scripts/export_k1_onnx.py`](../scripts/export_k1_onnx.py).
 - **Problema riscontrato**:
   1. La condizione `if "relu" in code_str.lower() and "elu" not in code_str.lower():` era sempre falsa perché la sottostringa `"elu"` è contenuta dentro `"relu"` (`"elu" in "relu" == True`): qualunque MLP ReLU veniva ricostruito silenziosamente con `torch.nn.ELU`.
   2. `layer_indices` assumeva chiavi a due livelli (`prefix.<int>.weight`); con moduli annidati (`actor.mlp.0.weight`) produceva una rete vuota.
@@ -254,7 +254,7 @@ def _natural_layer_key(weight_key: str) -> tuple[int | str, ...]:
 
 ### `booster_k1_description` non esportava i path delle mesh STL per Gazebo Sim
 
-- **File coinvolti**: [`src/booster_k1_description/package.xml`](./src/booster_k1_description/package.xml), [`src/booster_k1_description/CMakeLists.txt`](./src/booster_k1_description/CMakeLists.txt), [`src/booster_k1_description/hooks/booster_k1_description.dsv.in`](./src/booster_k1_description/hooks/booster_k1_description.dsv.in).
+- **File coinvolti**: [`src/booster_k1_description/package.xml`](../src/booster_k1_description/package.xml), [`src/booster_k1_description/CMakeLists.txt`](../src/booster_k1_description/CMakeLists.txt), [`src/booster_k1_description/hooks/booster_k1_description.dsv.in`](../src/booster_k1_description/hooks/booster_k1_description.dsv.in).
 - **Problema riscontrato**: `gz sdf -p` converte `package://booster_k1_description/meshes/*.STL` in `model://booster_k1_description/meshes/*.STL`, ma `package.xml` esponeva solo `<build_type>ament_cmake</build_type>` e non aveva alcun hook `GZ_SIM_RESOURCE_PATH`. Fuori da `bringup.launch.py`, Gazebo falliva il caricamento delle 24 mesh STL.
 - **Soluzione adottata**: Aggiunti `<gazebo_ros gazebo_model_path="${prefix}/.."/>` e `<gazebo_ros gazebo_media_path="${prefix}/.."/>` in `package.xml` e registrato un environment hook `.dsv.in` in `CMakeLists.txt` che aggiunge `share` a `GZ_SIM_RESOURCE_PATH`.
 
@@ -289,9 +289,9 @@ ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/booster_k1_descriptio
 
 ### Workflow GitHub CI incompleto (`.xacro`/`.sdf`/`.yaml`, `ruff format --check`, `pytest` e versione Ruff)
 
-- **File coinvolto**: [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
+- **File coinvolto**: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 - **Problema riscontrato**: La CI controllava solo `ruff check` (non `ruff format --check`, richiesto dalla PR checklist) senza fissare la versione di `ruff`, validava solo `*.urdf` e `*.xml` (ignorando `.xacro`, `.sdf` e `.yaml`) e non eseguiva `pytest`.
-- **Soluzione adottata**: Aggiornata la CI con `uvx ruff@0.17.6 format --check .`, `uvx ruff@0.17.6 check .` e l'esecuzione della suite [`tests/test_codebase_integrity.py`](./tests/test_codebase_integrity.py) via `pytest -v`, che valida anche `.xacro`, `.sdf`, `.yaml`, la coerenza dei 22 giunti e il modello ONNX.
+- **Soluzione adottata**: Aggiornata la CI con `uvx ruff@0.17.6 format --check .`, `uvx ruff@0.17.6 check .` e l'esecuzione della suite [`tests/test_codebase_integrity.py`](../tests/test_codebase_integrity.py) via `pytest -v`, che valida anche `.xacro`, `.sdf`, `.yaml`, la coerenza dei 22 giunti e il modello ONNX.
 
 **Codice precedente (`.github/workflows/ci.yml`):**
 ```yaml
@@ -332,7 +332,7 @@ ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/booster_k1_descriptio
 
 ### `/booster_k1/sim_poses` (`TFMessage`) con `child_frame_id == ""` e mancanza di odometria per `RobotSensors`
 
-- **File coinvolti**: [`src/booster_k1_sim/config/ros_gz_bridge.yaml`](./src/booster_k1_sim/config/ros_gz_bridge.yaml), [`src/booster_k1_sim/package.xml`](./src/booster_k1_sim/package.xml), [`src/booster_k1_sim/launch/bringup.launch.py`](./src/booster_k1_sim/launch/bringup.launch.py), [`src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro`](./src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro).
+- **File coinvolti**: [`src/booster_k1_sim/config/ros_gz_bridge.yaml`](../src/booster_k1_sim/config/ros_gz_bridge.yaml), [`src/booster_k1_sim/package.xml`](../src/booster_k1_sim/package.xml), [`src/booster_k1_sim/launch/bringup.launch.py`](../src/booster_k1_sim/launch/bringup.launch.py), [`src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro`](../src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro).
 - **Problema riscontrato**: Nel test headless della Fase 3, tutti i `TransformStamped` su `/booster_k1/sim_poses` (bridge di `/world/k1_arena/dynamic_pose/info` in `TFMessage`) arrivavano con `child_frame_id == ""`, impedendo l'identificazione della posa di `booster_k1`, e mancava del tutto il topic `nav_msgs/Odometry` con il twist lineare/angolare del tronco. Inoltre `parameter_bridge` in ROS 2 Lyrical presentava una race in chiusura su `SIGINT` (aggiunto anche `sigterm_timeout="5"` / `sigkill_timeout="5"` sui bridge in `bringup.launch.py`).
 - **Soluzione adottata**: Aggiunto il plugin `gz::sim::systems::OdometryPublisher` in `k1_22dof_gazebo.urdf.xacro` (`odom -> trunk`, `dimensions=3`, `200 Hz`) e sostituito `/booster_k1/sim_poses` in `ros_gz_bridge.yaml` con il bridge `/booster_k1/odom` (`nav_msgs/msg/Odometry` $\leftrightarrow$ `gz.msgs.Odometry`), aggiornando `package.xml` da `tf2_msgs` a `nav_msgs`.
 
@@ -379,7 +379,7 @@ ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/booster_k1_descriptio
 
 ### `bootstrap.sh` e `README.md`: `install/setup.bash` assente nei comandi terminale e `colcon build` fuori da `.venv`
 
-- **File coinvolti**: [`scripts/bootstrap.sh`](./scripts/bootstrap.sh), [`README.md`](./README.md).
+- **File coinvolti**: [`scripts/bootstrap.sh`](../scripts/bootstrap.sh), [`README.md`](../README.md).
 - **Problema riscontrato**: I comandi suggeriti per ogni nuovo terminale omettevano `source install/setup.bash`, lasciando i pacchetti custom del workspace irraggiungibili; inoltre `bootstrap.sh` eseguiva `colcon build --symlink-install` senza aver prima attivato `.venv/bin/activate`, rischiando di generare entry-point Python (`ament_python` in Fase 4) legati al `/usr/bin/python3` di sistema invece che a `.venv/bin/python`.
 - **Soluzione adottata**: Attivato `.venv/bin/activate` prima di `colcon build` in `bootstrap.sh` e aggiunto `source install/setup.bash` sia al riepilogo finale di `bootstrap.sh` sia al `README.md`.
 
@@ -432,7 +432,7 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 
 ### Warning SDF `<gz_frame_id>`, IMU ignorato da `gz_ros2_control`, frame camera TF e mancanza di `OdometryPublisher`
 
-- **File coinvolto**: [`src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro`](./src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro).
+- **File coinvolto**: [`src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro`](../src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro).
 - **Problema riscontrato**:
   1. `<gz_frame_id>` su `trunk_imu` e `rgbd_camera` è deprecato in `gz-sensors` e generava 2 `Warning [Utils.cc:132] ... XML Element[gz_frame_id] not defined in SDF` a ogni `gz sdf -p` e avvio di Gazebo.
   2. `<ros2_control>` non dichiarava `<sensor name="trunk_imu">`, causando `[WARN] [gz_ros_control]: IMU sensor 'trunk_imu' not found in hardware_info, skipping`.
@@ -507,7 +507,7 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 
 ### Compenetrazione suola-terreno a `spawn_z = 0.55` e `/joint_states` pubblicato in ordine alfabetico
 
-- **File coinvolti**: [`src/booster_k1_sim/launch/bringup.launch.py`](./src/booster_k1_sim/launch/bringup.launch.py), [`src/booster_k1_description/config/ros2_controllers.yaml`](./src/booster_k1_description/config/ros2_controllers.yaml).
+- **File coinvolti**: [`src/booster_k1_sim/launch/bringup.launch.py`](../src/booster_k1_sim/launch/bringup.launch.py), [`src/booster_k1_description/config/ros2_controllers.yaml`](../src/booster_k1_description/config/ros2_controllers.yaml).
 - **Problema riscontrato**:
   1. A `q = 0` (istante dello spawn SDF), il fondo del box suola è a `z = -0.55169 m` rispetto al `trunk`: con `spawn_z = 0.55` le suole compenetravano il terreno di `1.69 mm`.
   2. Senza la sezione `joint_state_broadcaster` (`interfaces` + `joints`) in `ros2_controllers.yaml`, `/joint_states` veniva pubblicato nell'ordine alfabetico interno di `BoosterK1System` (`aahead_pitch_joint`, `aahead_yaw_joint`, ...) invece che nell'ordine canonico del Booster K1.
@@ -558,7 +558,7 @@ joint_state_broadcaster:
 
 ### Box collisione `trunk` leggermente disallineato da MJCF e `requirements.txt` senza pinning versioni
 
-- **File coinvolti**: [`src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro`](./src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro), [`requirements.txt`](./requirements.txt).
+- **File coinvolti**: [`src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro`](../src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro), [`requirements.txt`](../requirements.txt).
 - **Problema riscontrato**: In `K1_22dof.xml` (MJCF) il box collisione del `trunk` ha half-extents `0.06 0.08 0.1` (`0.12 0.16 0.2` full), mentre nello Xacro aveva `0.12 0.18 0.2`; inoltre `requirements.txt` era completamente privo di vincoli di versione, esponendo `bootstrap.sh` a rotture ABI con `rclpy`/`cv_bridge` di ROS 2 Lyrical su Python 3.14.
 - **Soluzione adottata**: Corretto `<box size="0.12 0.16 0.2" />` nello Xacro e aggiunti range compatibili verificati (incluso `numpy>=2.5,<3.0` e `ruff==0.17.6`) in `requirements.txt`.
 
@@ -612,9 +612,9 @@ ruff==0.17.6
 
 ### `pytest` con exit code 5 (`testpaths` mancante) ed `extraPaths` VS Code incompleto
 
-- **File coinvolti**: [`pyproject.toml`](./pyproject.toml), [`.vscode/settings.json`](./.vscode/settings.json), [`tests/test_codebase_integrity.py`](./tests/test_codebase_integrity.py).
+- **File coinvolti**: [`pyproject.toml`](../pyproject.toml), [`.vscode/settings.json`](../.vscode/settings.json), [`tests/test_codebase_integrity.py`](../tests/test_codebase_integrity.py).
 - **Problema riscontrato**: `testpaths = ["src/booster_k1_control/test"]` puntava a una directory non ancora esistente, facendo uscire `.venv/bin/pytest` con `PytestConfigWarning` ed exit code `5`; inoltre Pylance non vedeva i binding Python generati di `booster_k1_interfaces`.
-- **Soluzione adottata**: Impostato `testpaths = ["tests"]` in `pyproject.toml`, aggiunti i percorsi `booster_k1_interfaces` e `booster_k1_control` in `.vscode/settings.json` e creata la suite [`tests/test_codebase_integrity.py`](./tests/test_codebase_integrity.py).
+- **Soluzione adottata**: Impostato `testpaths = ["tests"]` in `pyproject.toml`, aggiunti i percorsi `booster_k1_interfaces` e `booster_k1_control` in `.vscode/settings.json` e creata la suite [`tests/test_codebase_integrity.py`](../tests/test_codebase_integrity.py).
 
 **Codice precedente (`pyproject.toml` + `.vscode/settings.json`):**
 ```toml
@@ -646,7 +646,7 @@ testpaths = ["tests"]
 
 ### Costanti `BACKEND_*` isolate in `Goal.msg` e overhead di `string[22] joint_names` in `RobotSensors.msg`
 
-- **File coinvolti**: [`src/booster_k1_interfaces/msg/BrainCommand.msg`](./src/booster_k1_interfaces/msg/BrainCommand.msg), [`src/booster_k1_interfaces/msg/ActuationMiddle.msg`](./src/booster_k1_interfaces/msg/ActuationMiddle.msg), [`src/booster_k1_interfaces/msg/RobotSensors.msg`](./src/booster_k1_interfaces/msg/RobotSensors.msg).
+- **File coinvolti**: [`src/booster_k1_interfaces/msg/BrainCommand.msg`](../src/booster_k1_interfaces/msg/BrainCommand.msg), [`src/booster_k1_interfaces/msg/ActuationMiddle.msg`](../src/booster_k1_interfaces/msg/ActuationMiddle.msg), [`src/booster_k1_interfaces/msg/RobotSensors.msg`](../src/booster_k1_interfaces/msg/RobotSensors.msg).
 - **Problema riscontrato**: I nodi `Perceptor` e `RobotBody` dovevano importare `Goal.msg` (contratto UI $\to$ Brain) per usare le costanti `BACKEND_RL_ONNX` / `BACKEND_PINOCCHIO_PD`, mentre `RobotSensors.msg` serializzava 22 stringhe `joint_names` a 100–200 Hz nonostante l'ordine canonico fosse già fisso per contratto.
 - **Soluzione adottata**: Aggiunte le costanti `BACKEND_RL_ONNX` e `BACKEND_PINOCCHIO_PD` in `BrainCommand.msg`, `ActuationMiddle.msg` e `RobotSensors.msg`, e rimosso il campo ridondante `string[22] joint_names` da `RobotSensors.msg`.
 

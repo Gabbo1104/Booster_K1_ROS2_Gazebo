@@ -94,6 +94,10 @@ flowchart TB
 - `launch/bringup.launch.py`: avvio unificato con argomenti `headless:=true|false`, `controller:=rl_onnx|pinocchio_pd`, `web_port:=8080` e spawn del Booster K1 a $z = 0.555\text{ m}$.
 
 ### Pacchetto 4: `src/booster_k1_control` (`ament_python`)
+
+> [!NOTE]
+> Lo sviluppo della logica di controllo (Fasi 4–6) procede in modo incrementale e modulare sui 4 script nella root del repository ([`robot_agent.py`](../robot_agent.py), [`sim_rob.py`](../sim_rob.py), [`perceptor.py`](../perceptor.py) e [`brain.py`](../brain.py)), tracciati passo-passo in [`GUIDA_ARCHITETTURA_E_NODI.md`](./GUIDA_ARCHITETTURA_E_NODI.md) e [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md), prima dell'eventuale consolidamento finale dentro `src/booster_k1_control`.
+
 - `common/`: `k1_config.py` (22 giunti, $K_p, K_d$, limiti coppia, mappe `real <-> sim`) e `fast_math.py` (`@numba.njit`).
 - `sim_rob/` (`RobotBody`):
   - `robot_body_node.py` (loop PD 500 Hz su `/joint_states` + safety anti-caduta)

@@ -1,0 +1,161 @@
+# Guida Pratica: Stato del Progetto, Topic ROS 2 e Ruolo dei File Python
+
+Questa guida riassume in modo pratico tutto quello che è già pronto nei pacchetti ROS 2 / Gazebo, cosa cambia rispetto ai vecchi script del laboratorio (CoppeliaSim + MQTT), quali topic ROS 2 usare e qual è il ruolo di ciascuno dei 4 file Python principali ([`robot_agent.py`](../robot_agent.py), [`sim_rob.py`](../sim_rob.py), [`perceptor.py`](../perceptor.py), [`brain.py`](../brain.py)).
+
+---
+
+## 1. Cosa è già stato fatto nei commit Git vs cosa è stato aggiunto ora
+
+### Già pronto e funzionante nei commit Git (Fasi 0–3 + bugfix in [`PROGRES.md`](./PROGRES.md) e [`RISOLUZIONE_BUG.md`](./RISOLUZIONE_BUG.md))
+
+1. **Ambiente Python 3.14 (`.venv`) e Modello ONNX**:
+   - Nella `.venv` sono già installate tutte le librerie compatibili con ROS 2 Lyrical (`rclpy`, `numpy`, `numba`, `onnxruntime`, `pinocchio`, `cv2`, `cv_bridge`).
+   - La rete neurale ufficiale per far camminare il robot è già convertita in [`k1_walk.onnx`](../src/booster_k1_control/models/k1_walk.onnx) (prende in ingresso `690` float e restituisce `20` angoli target per braccia e gambe).
+2. **I 5 messaggi ROS 2 custom (`booster_k1_interfaces`)**:
+   - Già creati e compilati in `src/booster_k1_interfaces/msg/`: [`Goal.msg`](../src/booster_k1_interfaces/msg/Goal.msg), [`BrainCommand.msg`](../src/booster_k1_interfaces/msg/BrainCommand.msg), [`Percepts.msg`](../src/booster_k1_interfaces/msg/Percepts.msg), [`ActuationMiddle.msg`](../src/booster_k1_interfaces/msg/ActuationMiddle.msg) e [`RobotSensors.msg`](../src/booster_k1_interfaces/msg/RobotSensors.msg). Sono già pronti da importare in Python.
+3. **Modello del robot e Simulatore Gazebo (`booster_k1_description` + `booster_k1_sim`)**:
+   - Il modello [`k1_22dof_gazebo.urdf.xacro`](../src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro) e i controller [`ros2_controllers.yaml`](../src/booster_k1_description/config/ros2_controllers.yaml) configurano i **22 motori in modalità coppia (`effort`) a 500 Hz**, l'IMU sul tronco, l'odometria e la telecamera RGB-D sulla testa.
+   - Il mondo [`k1_arena.sdf`](../src/booster_k1_sim/worlds/k1_arena.sdf) (pavimento, palla rossa target e 3 ostacoli) e il launch file [`bringup.launch.py`](../src/booster_k1_sim/launch/bringup.launch.py) avviano già tutto il simulatore e i bridge Gazebo↔ROS 2 ([`ros_gz_bridge.yaml`](../src/booster_k1_sim/config/ros_gz_bridge.yaml)).
+   - *Nota pratica*: avviando il simulatore da solo senza controllore il robot cade per gravità; avviando invece [`sim_rob.py`](../sim_rob.py) prima di `ros2 launch booster_k1_sim bringup.launch.py`, `SimRobNode` applica subito le coppie PD a 500 Hz e mantiene il robot in equilibrio stabile.
+
+### Stato attuale dei 4 file Python principali
+
+> Per i grafici completi di tutti i metodi e topic aggiornati passo dopo passo vedi [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md).
+
+- [`pyproject.toml`](../pyproject.toml) e [`.vscode/settings.json`](../.vscode/settings.json): configurazioni per far riconoscere `.venv`, `tests/` e i pacchetti ROS 2 a VS Code / Pylance.
+- [`robot_agent.py`](../robot_agent.py): ✅ **Passo 1 completato** (`RobotAgent` in puro Python con controllo PD `@numba.njit`, `reset`, `update_joints`, `update_imu`, `set_command`, `is_fallen`, `step`, segnaposto `_update_policy_target`), verificato in [`tests/test_robot_agent.py`](../tests/test_robot_agent.py).
+- [`sim_rob.py`](../sim_rob.py): ✅ **Passo 1 completato** (`SimRobNode` ROS 2 a 500 Hz collegato a `/joint_states`, `/imu/data`, `/booster_k1/odom`, `/booster_k1/actuation_middle`, `/joint_effort_controller/commands` e `/booster_k1/sensors`), verificato in [`tests/test_sim_rob.py`](../tests/test_sim_rob.py).
+- [`perceptor.py`](../perceptor.py) e [`brain.py`](../brain.py): ⏳ **Da convertire da CoppeliaSim/MQTT a ROS 2 nei Passi 3 e 4**.
+
+---
+
+## 2. Cosa cambia rispetto ai vecchi file del laboratorio (il "ponte mentale")
+
+L'architettura a 3 livelli di [`architecture.md`](./architecture.md) (`Brain` ↔ `Perceptor` ↔ `SIM_ROB`) rimane **identica**. Cambiano solo 3 aspetti concreti:
+
+1. **Da MQTT (`paho.mqtt`) a ROS 2 (`rclpy`)**:
+   - Prima si usava `client.subscribe("canale")` + decodifica di stringhe `msg.payload.decode().split(",")`.
+   - Ora si usa un nodo `rclpy` con `create_subscription(...)` e `create_publisher(...)`, e i dati arrivano già strutturati nei campi dei messaggi `.msg` (es. `msg.vx`, `msg.obstacle_dist_left`) senza parsing manuale di stringhe.
+2. **Niente più `Simulator()` e `my_sim.do_1_step()`**:
+   - Con CoppeliaSim era [`sim_rob.py`](../sim_rob.py) ad avviare il simulatore e farlo avanzare passo-passo nel `while True`.
+   - Con **Gazebo**, il simulatore gira già autonomamente a 500 Hz in un altro terminale (`ros2 launch booster_k1_sim bringup.launch.py`). `sim_rob.py` deve solo ascoltare i sensori pubblicati da Gazebo e rispondere con le coppie ai motori.
+3. **Da 2 ruote a 22 giunti**:
+   - Dall'alto (`Brain` e `Perceptor`) si continua a ragionare in modo semplice: *"vai avanti / gira a destra / gira a sinistra / fermati"* tramite 3 velocità planari: `vx` (avanti/indietro in m/s), `vy` (laterale in m/s), `wz` (rotazione in rad/s).
+   - Sarà solo `robot_agent.py` a trasformare `(vx, vy, wz)` nelle 22 coppie per far stare in piedi e camminare l'umanoide.
+
+---
+
+## 3. Tutti i Topic ROS 2 e come usarli
+
+I topic si dividono in **due gruppi**: quelli già esposti da Gazebo verso il basso livello e quelli di comunicazione tra i livelli Python.
+
+### Gruppo A — Topic GIÀ ATTIVI in Gazebo (tra Gazebo e `sim_rob.py` / `perceptor.py`)
+
+Appena si avvia `ros2 launch booster_k1_sim bringup.launch.py`, questi topic esistono già:
+
+| Topic ROS 2 | Tipo Messaggio | Chi scrive / Chi legge | A cosa serve e cosa contiene |
+| :--- | :--- | :--- | :--- |
+| `/joint_states` | `sensor_msgs/msg/JointState` | Gazebo $\to$ `sim_rob` (500 Hz) | Posizione `msg.position`, velocità `msg.velocity` e coppia `msg.effort` dei **22 giunti**, già nell'ordine esatto di `CANONICAL_JOINTS`. |
+| `/imu/data` | `sensor_msgs/msg/Imu` | Gazebo $\to$ `sim_rob` (500 Hz) | Quaternione orientamento tronco (`msg.orientation.x, y, z, w`) e giroscopio (`msg.angular_velocity.x, y, z`). Serve per equilibrio e rilevamento caduta. |
+| `/joint_effort_controller/commands` | `std_msgs/msg/Float64MultiArray` | `sim_rob` $\to$ Gazebo (500 Hz) | **Comanda i 22 motori (`actuation_low`)**: si inseriscono le 22 coppie in `msg.data = coppie.tolist()` e si pubblica. |
+| `/booster_k1/odom` | `nav_msgs/msg/Odometry` | Gazebo $\to$ `sim_rob` (200 Hz) | Posizione `(x, y, z)` e velocità del tronco nel mondo (`msg.pose.pose`, `msg.twist.twist`). |
+| `/rgbd_camera/image` | `sensor_msgs/msg/Image` | Gazebo $\to$ `perceptor` (30 Hz) | Immagine RGB `320x240` della telecamera sulla testa (es. per rilevare la palla rossa). |
+| `/rgbd_camera/depth_image` | `sensor_msgs/msg/Image` | Gazebo $\to$ `perceptor` (30 Hz) | Mappa di profondità `320x240` con le distanze in metri (sostituisce i sensori di distanza del vecchio esercizio). |
+
+### Gruppo B — Topic tra i livelli Python (sostituiscono i vecchi topic MQTT)
+
+| Vecchio canale MQTT | Nuovo Topic ROS 2 | Tipo Messaggio (`booster_k1_interfaces.msg`) | Direzione |
+| :--- | :--- | :--- | :--- |
+| `"robot_body/sensors"` | `/booster_k1/sensors` | [`RobotSensors.msg`](../src/booster_k1_interfaces/msg/RobotSensors.msg) | `sim_rob` $\to$ `perceptor` |
+| `"perceptor/actuation"` | `/booster_k1/actuation_middle` | [`ActuationMiddle.msg`](../src/booster_k1_interfaces/msg/ActuationMiddle.msg) | `perceptor` $\to$ `sim_rob` |
+| `"perceptor/percepts"` | `/booster_k1/percepts` | [`Percepts.msg`](../src/booster_k1_interfaces/msg/Percepts.msg) | `perceptor` $\to$ `brain` |
+| `"brain/commands"` | `/booster_k1/commands` | [`BrainCommand.msg`](../src/booster_k1_interfaces/msg/BrainCommand.msg) | `brain` $\to$ `perceptor` |
+| *(nuovo, opzionale)* | `/booster_k1/goal` | [`Goal.msg`](../src/booster_k1_interfaces/msg/Goal.msg) | Terminale / UI $\to$ `brain` |
+
+**Schema base in codice `rclpy` (identico per tutti i nodi):**
+
+```python
+# Ricevere (equivalente di client.subscribe + on_message)
+self.sub = self.create_subscription(JointState, "/joint_states", self.mia_callback, 10)
+
+# Inviare (equivalente di client.publish)
+self.pub = self.create_publisher(Float64MultiArray, "/joint_effort_controller/commands", 10)
+msg = Float64MultiArray()
+msg.data = lista_22_coppie
+self.pub.publish(msg)
+```
+
+---
+
+## 4. Ruolo di ogni file, cosa tenere dai vecchi e che librerie importare
+
+Separare `robot_agent.py` da `sim_rob.py` mantiene il calcolo matematico isolato da ROS 2 e facile da testare:
+
+### 1) [`robot_agent.py`](../robot_agent.py) — Il "corpo" matematico (SENZA ROS 2 — ✅ Passo 1 completato)
+- **Cosa fa già oggi**:
+  - **Nessun import ROS 2 qui dentro**: solo calcolo puro (`numpy`, `numba`, `onnxruntime`, `pathlib.Path`), testabile in isolamento ([`tests/test_robot_agent.py`](../tests/test_robot_agent.py)).
+  - Espone `reset()`, `update_joints(q, dq, effort=None)`, `update_imu(quat_xyzw, gyro_xyz)`, `set_command(vx, vy, wz, head_yaw, head_pitch, emergency_stop)`, `is_fallen()`, `step()` e un `main` di prova.
+  - **Passo 1 (completato)**: usa `_pd_torques(self._q_target, self._q, self._dq, KP, KD, EFFORT_LIMIT)` per restituire le 22 coppie che tengono il robot dritto in piedi (e azzera le coppie in caso di caduta o `emergency_stop`).
+  - **Passo 2 (prossimo)**: implementerà `_update_policy_target()` usando [`k1_walk.onnx`](../src/booster_k1_control/models/k1_walk.onnx) con `onnxruntime` ogni `decimation = 10` cicli (50 Hz su un loop a 500 Hz) per far camminare il robot.
+- **Librerie importate**: `numpy as np`, `numba`, `onnxruntime as ort`, `pathlib.Path`.
+
+### 2) [`sim_rob.py`](../sim_rob.py) — Il nodo ROS 2 di basso livello (`SIM_ROB` — ✅ Passo 1 completato)
+- **Cosa è stato implementato**: via `Simulator` e `paho.mqtt`, al loro posto la classe `SimRobNode(Node)` con `self._agent = RobotAgent(use_rl=use_rl)`, testata in [`tests/test_sim_rob.py`](../tests/test_sim_rob.py).
+- **Metodi implementati**:
+  - Sottoscrive `/joint_states` (`_on_joint_states`), `/imu/data` (`_on_imu`), `/booster_k1/odom` (`_on_odom`) e `/booster_k1/actuation_middle` (`_on_actuation_middle`).
+  - In `_on_joint_states` (500 Hz) riordina all'occorrenza i 22 giunti, chiama `self._agent.update_joints(...)` + `self._agent.step()` e pubblica le 22 coppie su `/joint_effort_controller/commands`.
+  - Con un timer a 100 Hz (`_publish_sensors`) impacchetta giunti, IMU, odometria, `is_fallen()` e `loop_rate_hz` in `RobotSensors` su `/booster_k1/sensors`, mentre `send_zero_torques()` azzera i motori su `Ctrl+C`.
+- **Librerie importate**:
+  ```python
+  import rclpy
+  from rclpy.node import Node
+  from sensor_msgs.msg import Imu, JointState
+  from nav_msgs.msg import Odometry
+  from std_msgs.msg import Float64MultiArray
+  from booster_k1_interfaces.msg import ActuationMiddle, RobotSensors
+  from robot_agent import CANONICAL_JOINTS, DEFAULT_JOINT_POS, RobotAgent
+  ```
+
+### 3) [`perceptor.py`](../perceptor.py) — Il filtro intermedio (`Middle layer`)
+- **Cosa riciclare dal vecchio `perceptor.py`**:
+  - La separazione tra `percept()` (verso il `Brain`) e `actuation()` (verso il robot) + `step()` su un timer (es. 30–50 Hz).
+  - **La media mobile esponenziale (`self._alpha`)**: utile per filtrare le velocità `(vx, vy, wz)` richieste dal `Brain` ed evitare scalini bruschi che farebbero perdere l'equilibrio al robot.
+  - *Nota bug nel vecchio codice*: alla riga 96 era scritto `self._alpha * value + (1 - self._alpha * self._avg)`, mentre la formula corretta ha la parentesi chiusa prima: `self._alpha * value + (1 - self._alpha) * self._avg`.
+- **Cosa farà su ROS 2**:
+  - Legge `/rgbd_camera/depth_image`, divide l'immagine in 3 settori orizzontali (sinistra, centro, destra), ricava la distanza minima di ciascuno e pubblica `Percepts` su `/booster_k1/percepts`.
+  - Legge `BrainCommand` da `/booster_k1/commands`, addolcisce `(cmd_vx, cmd_vy, cmd_wz)` (rallentando se `obstacle_dist_center` è troppo bassa) e pubblica `ActuationMiddle` su `/booster_k1/actuation_middle`.
+- **Librerie da importare**:
+  ```python
+  import rclpy
+  from rclpy.node import Node
+  import numpy as np
+  import cv2
+  from cv_bridge import CvBridge
+  from sensor_msgs.msg import Image
+  from booster_k1_interfaces.msg import ActuationMiddle, BrainCommand, Percepts, RobotSensors
+  ```
+
+### 4) [`brain.py`](../brain.py) — La logica decisionale (`Controller`)
+- **Cosa riciclare dal vecchio `brain.py`**:
+  - Quasi tutta la struttura logica: il ciclo **`sense() -> plan() -> act()`** dentro `step()` e il confronto tra `min_left`, `min_right` e una soglia di sicurezza. (In [`PLAN.md`](./PLAN.md) è previsto `py_trees` per alberi comportamentali avanzati, ma per partire in modo incrementale la classe `Brain` con `sense/plan/act` va benissimo).
+- **Cosa cambia in pratica**:
+  - In `sense()` salva l'ultimo messaggio `Percepts` ricevuto da `/booster_k1/percepts` (che contiene già `obstacle_dist_left`, `obstacle_dist_center`, `obstacle_dist_right`).
+  - In `plan()` invece di stringhe `"forward"` / `"right"` / `"left"`, sceglie velocità numeriche (es. `vx=0.3, wz=0.0` per avanzare, oppure `vx=0.0, wz=±0.5` per ruotare).
+  - In `act()` pubblica `BrainCommand` su `/booster_k1/commands`.
+- **Librerie da importare**:
+  ```python
+  import rclpy
+  from rclpy.node import Node
+  from booster_k1_interfaces.msg import BrainCommand, Goal, Percepts
+  ```
+
+---
+
+## 5. Piano di sviluppo passo-passo
+
+Per procedere in modo graduale e verificare ogni pezzo su Gazebo prima di passare al successivo:
+
+1. ✅ **Passo 1 (Stare in piedi — Completato)**: implementati [`robot_agent.py`](../robot_agent.py) (`RobotAgent` PD @ 500 Hz) e [`sim_rob.py`](../sim_rob.py) (`SimRobNode` ROS 2), verificati con `pytest -v` (`11 passed`) e pronti per l'avvio con Gazebo.
+2. 🟡 **Passo 2 (Camminare — Prossimo passo)**: aggiungere in [`robot_agent.py`](../robot_agent.py) l'inferenza di [`k1_walk.onnx`](../src/booster_k1_control/models/k1_walk.onnx) dentro `_update_policy_target()` e verificare la camminata su Gazebo.
+3. ⏳ **Passo 3 (`perceptor.py`)**: convertire [`perceptor.py`](../perceptor.py) a ROS 2 con la lettura delle 3 distanze dalla depth camera e il filtro sulle velocità.
+4. ⏳ **Passo 4 (`brain.py`)**: convertire [`brain.py`](../brain.py) (`sense -> plan -> act`) a ROS 2 per far muovere il robot nell'arena evitando gli ostacoli (ed eventualmente inseguire la palla rossa).

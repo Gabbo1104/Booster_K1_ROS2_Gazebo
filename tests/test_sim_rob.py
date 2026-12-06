@@ -1,0 +1,122 @@
+"""Test di integrazione ROS 2 per SimRobNode (richiede ROS 2 + install/setup.bash)."""
+
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+rclpy = pytest.importorskip("rclpy")
+pytest.importorskip("booster_k1_interfaces.msg")
+
+from rclpy.node import Node  # noqa: E402
+from sensor_msgs.msg import JointState  # noqa: E402
+from std_msgs.msg import Float64MultiArray  # noqa: E402
+
+from booster_k1_interfaces.msg import ActuationMiddle, RobotSensors  # noqa: E402
+from robot_agent import CANONICAL_JOINTS, DEFAULT_JOINT_POS  # noqa: E402
+from sim_rob import SimRobNode  # noqa: E402
+
+
+def _spin_until(
+    nodes: list[Node],
+    predicate: callable,
+    timeout_s: float = 2.0,
+) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        for n in nodes:
+            rclpy.spin_once(n, timeout_sec=0.01)
+        if predicate():
+            return True
+    return False
+
+
+def test_sim_rob_joint_reordering_estop_and_sensors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verifica riordino giunti, coppie PD, emergency_stop e pubblicazione RobotSensors."""
+    monkeypatch.setenv("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST")
+    rclpy.init()
+
+    sim_node = SimRobNode(use_rl=False)
+    probe = rclpy.create_node("test_sim_rob_probe")
+
+    efforts_received: list[list[float]] = []
+    sensors_received: list[RobotSensors] = []
+
+    probe.create_subscription(
+        Float64MultiArray,
+        "/joint_effort_controller/commands",
+        lambda msg: efforts_received.append(list(msg.data)),
+        10,
+    )
+    probe.create_subscription(
+        RobotSensors,
+        "/booster_k1/sensors",
+        lambda msg: sensors_received.append(msg),
+        10,
+    )
+    js_pub = probe.create_publisher(JointState, "/joint_states", 10)
+    cmd_pub = probe.create_publisher(ActuationMiddle, "/booster_k1/actuation_middle", 10)
+
+    try:
+        # Attende discovery locale dei topic
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            rclpy.spin_once(sim_node, timeout_sec=0.01)
+            rclpy.spin_once(probe, timeout_sec=0.01)
+            if (
+                js_pub.get_subscription_count() >= 1
+                and cmd_pub.get_subscription_count() >= 1
+                and sim_node._effort_pub.get_subscription_count() >= 1
+                and sim_node._sensors_pub.get_subscription_count() >= 1
+            ):
+                break
+
+        # 1. Invia JointState con nomi in ordine inverso e ginocchio sx (idx 13) +0.1 rad
+        q_canon = DEFAULT_JOINT_POS.copy()
+        q_canon[13] += 0.1
+        rev_idx = list(reversed(range(22)))
+
+        js_msg = JointState()
+        js_msg.name = [CANONICAL_JOINTS[i] for i in rev_idx]
+        js_msg.position = [float(q_canon[i]) for i in rev_idx]
+        js_msg.velocity = [0.0] * 22
+        js_msg.effort = [0.0] * 22
+        js_pub.publish(js_msg)
+
+        assert _spin_until([sim_node, probe], lambda: len(efforts_received) >= 1)
+        assert len(efforts_received[-1]) == 22
+        assert np.isclose(efforts_received[-1][13], -10.0, atol=1e-4)
+
+        # 2. Invia emergency_stop=True e verifica azzeramento delle 22 coppie
+        cmd_msg = ActuationMiddle()
+        cmd_msg.emergency_stop = True
+        cmd_pub.publish(cmd_msg)
+
+        # Fa arrivare prima ActuationMiddle a sim_node, poi manda nuovo JointState
+        _spin_until([sim_node, probe], lambda: sim_node._agent._emergency_stop is True)
+        prev_count = len(efforts_received)
+        js_pub.publish(js_msg)
+        assert _spin_until([sim_node, probe], lambda: len(efforts_received) > prev_count)
+        assert np.allclose(efforts_received[-1], 0.0)
+
+        # 3. Pubblica RobotSensors e verifica i campi
+        sim_node._publish_sensors()
+        assert _spin_until([sim_node, probe], lambda: len(sensors_received) >= 1)
+        rs = sensors_received[-1]
+        assert len(rs.joint_pos) == 22
+        assert np.isclose(rs.joint_pos[13], float(q_canon[13]), atol=1e-5)
+        assert rs.is_fallen is False
+        assert rs.active_backend == RobotSensors.BACKEND_PINOCCHIO_PD
+    finally:
+        probe.destroy_node()
+        sim_node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()

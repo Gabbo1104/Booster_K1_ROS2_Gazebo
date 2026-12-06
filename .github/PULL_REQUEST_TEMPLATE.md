@@ -8,4 +8,4 @@
 - [ ] `ruff format --check .` e `ruff check .` passano senza errori
 - [ ] `colcon build --symlink-install` completato senza errori (quando sono presenti pacchetti ROS 2)
 - [ ] `pytest` superato senza regressioni
-- [ ] `PROGRES.md` aggiornato se necessario
+- [ ] `wiki/PROGRES.md` aggiornato se necessario
