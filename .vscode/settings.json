@@ -1,9 +1,15 @@
 {
     "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+    "python.terminal.activateEnvironment": true,
     "python.analysis.extraPaths": [
+        "${workspaceFolder}/.venv/lib/python3.14/site-packages",
         "/opt/ros/lyrical/lib/python3.14/site-packages",
+        "/usr/lib/python3/dist-packages",
         "${workspaceFolder}/install/booster_k1_interfaces/lib/python3.14/site-packages",
         "${workspaceFolder}/src/booster_k1_control"
+    ],
+    "ruff.interpreter": [
+        "${workspaceFolder}/.venv/bin/python"
     ],
     "editor.formatOnSave": true,
     "files.trimTrailingWhitespace": true

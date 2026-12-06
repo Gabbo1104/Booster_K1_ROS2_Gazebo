@@ -1,0 +1,221 @@
+# Mappa Viva di Metodi, Classi e Topic ROS 2
+
+> **Documento vivo**: questo file viene aggiornato ad ogni passo dello sviluppo per mostrare in un colpo d'occhio tutti i metodi del progetto, i topic ROS 2 e come comunicano tra loro (apri la preview in VS Code con `Ctrl+Shift+V`).
+>
+> Vedi anche: [`architecture.md`](./architecture.md) · [`GUIDA_ARCHITETTURA_E_NODI.md`](./GUIDA_ARCHITETTURA_E_NODI.md) · [`PROGRES.md`](./PROGRES.md)
+
+## Legenda Stato Avanzamento
+
+| Simbolo | Significato | Moduli attuali |
+| :---: | :--- | :--- |
+| ✅ | **Completato e testato** | `Gazebo Sim 10`, [`robot_agent.py`](../robot_agent.py) *(Passo 1)*, [`sim_rob.py`](../sim_rob.py) *(Passo 1)* |
+| 🟡 | **Prossimo passo** | `_update_policy_target()` *(Passo 2 — camminata ONNX)* |
+| ⏳ | **Da convertire / implementare nei prossimi passi** | [`perceptor.py`](../perceptor.py) *(Passo 3)*, [`brain.py`](../brain.py) *(Passo 4)* |
+
+---
+
+## 1. Diagramma Generale: Metodi, Chiamate Dirette e Topic ROS 2
+
+```mermaid
+flowchart TB
+    subgraph brain_box["Controller: brain.py — Brain (⏳ Passo 4)"]
+        direction LR
+        b_on_percepts["_on_percepts(msg)"]
+        b_sense["sense()"]
+        b_plan["plan()"]
+        b_act["act()"]
+        b_step["step() @ 20 Hz"]
+        b_on_percepts --> b_sense --> b_plan --> b_act
+        b_step -.->|"esegue sense -> plan -> act"| b_sense
+    end
+
+    subgraph perc_box["Middle layer: perceptor.py — Perceptor (⏳ Passo 3)"]
+        direction LR
+        p_on_sensors["_on_sensors(msg)"]
+        p_on_depth["_on_depth_image(img)"]
+        p_on_cmd["_on_commands(msg)"]
+        p_percept["percept()"]
+        p_actuation["actuation()"]
+        p_on_sensors --> p_percept
+        p_on_depth --> p_percept
+        p_on_cmd --> p_actuation
+        p_percept -.->|"ostacoli -> slowdown"| p_actuation
+    end
+
+    subgraph simrob_box["SIM_ROB (Nodo ROS 2): sim_rob.py — SimRobNode (✅ Passo 1)"]
+        direction LR
+        sr_joints["_on_joint_states(msg) @ 500 Hz"]
+        sr_imu["_on_imu(msg) @ 500 Hz"]
+        sr_odom["_on_odom(msg) @ 200 Hz"]
+        sr_cmd["_on_actuation_middle(msg)"]
+        sr_pub_sens["_publish_sensors() @ 100 Hz"]
+        sr_zero["send_zero_torques()"]
+        sr_imu -.-> sr_pub_sens
+        sr_odom -.-> sr_pub_sens
+        sr_joints -.-> sr_pub_sens
+    end
+
+    subgraph agent_box["SIM_ROB (Puro Python): robot_agent.py — RobotAgent (✅ Passo 1)"]
+        direction TB
+        ra_reset["reset() -> None"]
+        ra_uj["update_joints(q, dq, effort) -> None"]
+        ra_uimu["update_imu(quat_xyzw, gyro_xyz) -> None"]
+        ra_setcmd["set_command(vx, vy, wz, head, estop) -> None"]
+        ra_fallen["is_fallen() -> bool"]
+        ra_policy["_update_policy_target() (🟡 Passo 2 ONNX)"]
+        ra_step["step() -> ndarray[22]"]
+        ra_pd["_pd_torques(...) @numba.njit"]
+        ra_uimu --> ra_fallen
+        ra_fallen --> ra_step
+        ra_uj --> ra_step
+        ra_setcmd --> ra_step
+        ra_policy -.->|"ogni 10 cicli (50 Hz)"| ra_step
+        ra_step --> ra_pd
+    end
+
+    subgraph gz_box["Simulatore: Gazebo Sim 10 (✅ Attivo)"]
+        gz[("Gazebo DART 500 Hz + Plugins")]
+    end
+
+    %% Topic ROS 2: Brain <-> Perceptor
+    b_act -->|"/booster_k1/commands (BrainCommand)"| p_on_cmd
+    p_percept -->|"/booster_k1/percepts (Percepts)"| b_on_percepts
+
+    %% Topic ROS 2: Perceptor <-> SimRobNode
+    p_actuation -->|"/booster_k1/actuation_middle (ActuationMiddle)"| sr_cmd
+    sr_pub_sens -->|"/booster_k1/sensors (RobotSensors)"| p_on_sensors
+
+    %% Chiamate dirette Python: SimRobNode <-> RobotAgent
+    sr_joints -->|"chiama"| ra_uj
+    sr_joints -->|"chiama e legge 22 coppie"| ra_step
+    sr_imu -->|"chiama"| ra_uimu
+    sr_cmd -->|"chiama"| ra_setcmd
+    sr_pub_sens -->|"legge"| ra_fallen
+
+    %% Topic ROS 2: Gazebo <-> SimRobNode / Perceptor
+    gz -->|"/joint_states (JointState @ 500 Hz)"| sr_joints
+    gz -->|"/imu/data (Imu @ 500 Hz)"| sr_imu
+    gz -->|"/booster_k1/odom (Odometry @ 200 Hz)"| sr_odom
+    gz -->|"/rgbd_camera/depth_image (Image @ 30 Hz)"| p_on_depth
+    sr_joints -->|"/joint_effort_controller/commands (Float64MultiArray @ 500 Hz)"| gz
+
+    classDef doneNode fill:#e6f7ed,stroke:#2f855a,color:#1c4532
+    classDef nextNode fill:#fefcbf,stroke:#b7791f,color:#744210
+    classDef todoNode fill:#ebf8ff,stroke:#3182ce,color:#1a365d
+
+    class gz,ra_reset,ra_uj,ra_uimu,ra_setcmd,ra_fallen,ra_step,ra_pd,sr_joints,sr_imu,sr_odom,sr_cmd,sr_pub_sens,sr_zero doneNode
+    class ra_policy nextNode
+    class p_on_sensors,p_on_depth,p_on_cmd,p_percept,p_actuation,b_on_percepts,b_sense,b_plan,b_act,b_step todoNode
+```
+
+---
+
+## 2. Sequenza Temporale di un Ciclo di Controllo
+
+```mermaid
+sequenceDiagram
+    participant GZ as "Gazebo Sim 10"
+    participant SR as "SimRobNode (sim_rob.py)"
+    participant RA as "RobotAgent (robot_agent.py)"
+    participant PR as "Perceptor (perceptor.py)"
+    participant BR as "Brain (brain.py)"
+
+    Note over GZ,RA: Loop veloce a 500 Hz (ogni 2 ms) — stabilità e attuazione
+    GZ->>SR: "/imu/data (Imu)"
+    SR->>RA: "update_imu(quat_xyzw, gyro_xyz)"
+    GZ->>SR: "/joint_states (22 giunti)"
+    SR->>RA: "update_joints(q, dq, effort)"
+    SR->>RA: "step() -> 22 coppie Nm"
+    RA-->>SR: "ndarray[22] float32"
+    SR->>GZ: "/joint_effort_controller/commands (Float64MultiArray)"
+
+    Note over SR,BR: Loop intermedio e alto (100 Hz / 30 Hz / 20 Hz) — percezione e decisioni
+    SR->>RA: "is_fallen()"
+    SR->>PR: "/booster_k1/sensors (RobotSensors @ 100 Hz)"
+    GZ->>PR: "/rgbd_camera/depth_image (Image @ 30 Hz)"
+    PR->>BR: "/booster_k1/percepts (Percepts @ 30 Hz)"
+    BR->>BR: "step(): sense() -> plan() -> act()"
+    BR->>PR: "/booster_k1/commands (BrainCommand @ 20 Hz)"
+    PR->>SR: "/booster_k1/actuation_middle (ActuationMiddle @ 50 Hz)"
+    SR->>RA: "set_command(vx, vy, wz, head_yaw, head_pitch, emergency_stop)"
+```
+
+---
+
+## 3. Dettaglio Metodi per ogni File
+
+### Tabella 1 — [`robot_agent.py`](../robot_agent.py) (`RobotAgent` + funzioni `@numba.njit`) — Stato: ✅ Passo 1 completato ([`tests/test_robot_agent.py`](../tests/test_robot_agent.py))
+
+| Simbolo / Metodo | Firma e default | Ritorna | Chi lo chiama | Cosa fa |
+| :--- | :--- | :--- | :--- | :--- |
+| `_pd_torques` | `(q_target, q, dq, kp, kd, limit)` | `ndarray[22]` | `RobotAgent.step()` | Legge PD compilata LLVM (`@numba.njit`) con saturazione `±limit`. |
+| `_projected_gravity_from_xyzw` | `(qx, qy, qz, qw)` | `ndarray[3]` | `RobotAgent.update_imu()` | Ruota `[0, 0, -1]` nel frame tronco dal quaternione ROS `xyzw`. |
+| `__init__` | `(onnx_path=".../k1_walk.onnx", decimation=10, use_rl=False)` | `None` | `SimRobNode.__init__()` | Prepara mappe indici giunti, eventuale sessione ONNX, chiama `reset()`. |
+| `reset` | `()` | `None` | `__init__()`, test, `SimRobNode` | Azzera contatori/comandi e imposta `_q_target = DEFAULT_JOINT_POS.copy()`. |
+| `update_joints` | `(q, dq, effort=None)` | `None` | `SimRobNode._on_joint_states()` | Salva stato dei 22 giunti in `float32` e imposta `_has_joints = True`. |
+| `update_imu` | `(quat_xyzw=(0,0,0,1), gyro_xyz=(0,0,0))` | `None` | `SimRobNode._on_imu()` | Salva giroscopio e aggiorna `_proj_gravity`. |
+| `set_command` | `(vx=0.0, vy=0.0, wz=0.0, head_yaw=0.0, head_pitch=0.0, emergency_stop=False)` | `None` | `SimRobNode._on_actuation_middle()` | Imposta velocità desiderate, angoli testa e flag `emergency_stop`. |
+| `is_fallen` | `(cos_tilt_threshold=0.5)` | `bool` | `step()`, `SimRobNode._publish_sensors()` | Controlla se l'inclinazione supera ~60° (`_proj_gravity[2] > -0.5`). |
+| `_update_policy_target` *(🟡 Passo 2)* | `()` | `None` | `step()` (ogni `decimation` cicli) | Segnaposto per inferenza `k1_walk.onnx` @ 50 Hz nel Passo 2. |
+| `step` | `()` | `ndarray[22]` | `SimRobNode._on_joint_states()` | Restituisce 22 zeri se fermo/caduto/senza giunti; altrimenti coppie PD. |
+
+---
+
+### Tabella 2 — [`sim_rob.py`](../sim_rob.py) (`SimRobNode`) — Stato: ✅ Passo 1 completato ([`tests/test_sim_rob.py`](../tests/test_sim_rob.py))
+
+| Funzione / Metodo | Topic in ingresso | Metodi `RobotAgent` chiamati | Topic in uscita | Frequenza / Trigger |
+| :--- | :--- | :--- | :--- | :--- |
+| `__init__(use_rl=False)` | — | `RobotAgent(use_rl=use_rl)` | Registra publisher e subscriber | All'avvio |
+| `_on_imu(msg: Imu)` | `/imu/data` | `update_imu(...)` | — | 500 Hz (da Gazebo) |
+| `_on_odom(msg: Odometry)` | `/booster_k1/odom` | — *(salva `_last_odom`)* | — | 200 Hz (da Gazebo) |
+| `_on_actuation_middle(msg: ActuationMiddle)` | `/booster_k1/actuation_middle` | `set_command(...)` | — | ~50 Hz (da `Perceptor`) |
+| `_on_joint_states(msg: JointState)` | `/joint_states` | `update_joints(...)`, `step()` | `/joint_effort_controller/commands` | 500 Hz (da Gazebo) |
+| `_publish_sensors()` | — | `is_fallen()` | `/booster_k1/sensors` | 100 Hz (timer ROS 2) |
+| `send_zero_torques()` | — | — | `/joint_effort_controller/commands` (22 zeri) | Su spegnimento (`Ctrl+C`) |
+| `main()` | — | — | Chiama `send_zero_torques()` in `finally` | Entrypoint script |
+
+---
+
+### Tabella 3 — [`perceptor.py`](../perceptor.py) (`Perceptor`) — Stato: ⏳ Da convertire a ROS 2 (Passo 3)
+
+| Funzione / Metodo previsto | Topic in ingresso | Topic in uscita | Ruolo (dal vecchio file MQTT $\to$ ROS 2) |
+| :--- | :--- | :--- | :--- |
+| `__init__()` | Sottoscrive sensori, depth, comandi | Crea publisher `percepts`, `actuation_middle` | Sostituisce i 4 canali `paho.mqtt` con nodo `rclpy`. |
+| `_on_sensors(msg: RobotSensors)` | `/booster_k1/sensors` | — | Sostituisce `sensors()`: salva posa, assetto IMU e `is_fallen`. |
+| `_on_depth_image(msg: Image)` | `/rgbd_camera/depth_image` | — | Converte con `CvBridge` e calcola min ostacoli sx/centro/dx. |
+| `_on_commands(msg: BrainCommand)` | `/booster_k1/commands` | — | Sostituisce `commands()`: memorizza intento grezzo del `Brain`. |
+| `percept()` | — | `/booster_k1/percepts` | Pubblica `Percepts` per il `Brain` (~30 Hz). |
+| `actuation()` | — | `/booster_k1/actuation_middle` | Filtra `(vx, vy, wz)` (media mobile `_alpha` + slowdown ostacoli) e pubblica (~50 Hz). |
+| `step()` | — | — | Chiama `percept()` e `actuation()` su timer ROS 2. |
+
+---
+
+### Tabella 4 — [`brain.py`](../brain.py) (`Brain`) — Stato: ⏳ Da convertire a ROS 2 (Passo 4)
+
+| Funzione / Metodo previsto | Topic in ingresso | Topic in uscita | Ruolo (ciclo `sense -> plan -> act`) |
+| :--- | :--- | :--- | :--- |
+| `__init__()` | Sottoscrive `/booster_k1/percepts`, `/booster_k1/goal` | Crea publisher `/booster_k1/commands` | Sostituisce il client MQTT del vecchio `Brain`. |
+| `_on_percepts(msg: Percepts)` | `/booster_k1/percepts` | — | Salva l'ultimo stato ambientale percepito. |
+| `_on_goal(msg: Goal)` *(opzionale)* | `/booster_k1/goal` | — | Riceve obiettivi/modalità da terminale o UI. |
+| `sense()` | — | — | Acquisisce l'ultimo `Percepts` per il ciclo decisionale corrente. |
+| `plan()` | — | — | Decide `(cmd_vx, cmd_vy, cmd_wz)` in base agli ostacoli o al target. |
+| `act()` | — | `/booster_k1/commands` | Pubblica `BrainCommand` verso `Perceptor`. |
+| `step()` | — | — | Esegue in sequenza `sense()`, `plan()`, `act()` su timer (20 Hz). |
+
+---
+
+## 4. Tabella Riepilogativa di tutti i Topic ROS 2
+
+| Topic ROS 2 | Tipo Messaggio | Chi Pubblica (Metodo) | Chi Ascolta (Callback) | Frequenza | Stato |
+| :--- | :--- | :--- | :--- | :---: | :---: |
+| `/joint_states` | `sensor_msgs/msg/JointState` | Gazebo (`joint_state_broadcaster`) | `SimRobNode._on_joint_states` | 500 Hz | ✅ Attivo |
+| `/imu/data` | `sensor_msgs/msg/Imu` | Gazebo (`trunk_imu`) | `SimRobNode._on_imu` | 500 Hz | ✅ Attivo |
+| `/booster_k1/odom` | `nav_msgs/msg/Odometry` | Gazebo (`OdometryPublisher`) | `SimRobNode._on_odom` | 200 Hz | ✅ Attivo |
+| `/joint_effort_controller/commands` | `std_msgs/msg/Float64MultiArray` | `SimRobNode._on_joint_states` | Gazebo (`joint_effort_controller`) | 500 Hz | ✅ Attivo |
+| `/rgbd_camera/image` | `sensor_msgs/msg/Image` | Gazebo (`rgbd_camera`) | `Perceptor` *(target visivo opz.)* | 30 Hz | ✅ Gazebo attivo · ⏳ Passo 3 |
+| `/rgbd_camera/depth_image` | `sensor_msgs/msg/Image` | Gazebo (`rgbd_camera`) | `Perceptor._on_depth_image` | 30 Hz | ✅ Gazebo attivo · ⏳ Passo 3 |
+| `/booster_k1/sensors` | `booster_k1_interfaces/msg/RobotSensors` | `SimRobNode._publish_sensors` | `Perceptor._on_sensors` | 100 Hz | ✅ Publisher attivo · ⏳ Perceptor |
+| `/booster_k1/actuation_middle` | `booster_k1_interfaces/msg/ActuationMiddle` | `Perceptor.actuation` | `SimRobNode._on_actuation_middle` | 50 Hz | ✅ Subscriber pronto · ⏳ Perceptor |
+| `/booster_k1/percepts` | `booster_k1_interfaces/msg/Percepts` | `Perceptor.percept` | `Brain._on_percepts` | 30 Hz | ⏳ Passi 3–4 |
+| `/booster_k1/commands` | `booster_k1_interfaces/msg/BrainCommand` | `Brain.act` | `Perceptor._on_commands` | 20 Hz | ⏳ Passi 3–4 |
+| `/booster_k1/goal` | `booster_k1_interfaces/msg/Goal` | Terminale / UI *(opzionale)* | `Brain._on_goal` | On-event | ⏳ Passo 4+ |
