@@ -1,4 +1,4 @@
-# Processed perception & state sent from Perceptor -> Brain (/booster_k1/percepts)
+# Processed perception & state sent from Perceptor -> Brain (relative topic "percepts", default /robot/percepts)
 
 std_msgs/Header header
 

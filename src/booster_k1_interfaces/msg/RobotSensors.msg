@@ -1,4 +1,4 @@
-# Aggregated low-level sensor state sent from RobotBody -> Perceptor (/booster_k1/sensors)
+# Aggregated low-level sensor state sent from RobotBody -> Perceptor (relative topic "sensors", default /robot/sensors)
 
 uint8 NUM_JOINTS=22
 

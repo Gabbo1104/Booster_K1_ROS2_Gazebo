@@ -330,6 +330,9 @@ ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/booster_k1_descriptio
 
 ## Bug #6 — ALTA
 
+> [!NOTE]
+> **Aggiornamento successivo (2026-12-08)**: il topic `/booster_k1/odom` (insieme agli altri topic `/booster_k1/*`) è stato successivamente generalizzato in `/robot/odom` (topic relativi sotto `namespace="robot"`) per rendere l'architettura riutilizzabile su altri robot.
+
 ### `/booster_k1/sim_poses` (`TFMessage`) con `child_frame_id == ""` e mancanza di odometria per `RobotSensors`
 
 - **File coinvolti**: [`src/booster_k1_sim/config/ros_gz_bridge.yaml`](../src/booster_k1_sim/config/ros_gz_bridge.yaml), [`src/booster_k1_sim/package.xml`](../src/booster_k1_sim/package.xml), [`src/booster_k1_sim/launch/bringup.launch.py`](../src/booster_k1_sim/launch/bringup.launch.py), [`src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro`](../src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro).

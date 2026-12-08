@@ -45,6 +45,7 @@ def test_sim_rob_joint_reordering_estop_and_sensors(monkeypatch: pytest.MonkeyPa
     rclpy.init()
 
     sim_node = SimRobNode(use_rl=False)
+    assert sim_node.get_namespace() == "/robot"
     probe = rclpy.create_node("test_sim_rob_probe")
 
     efforts_received: list[list[float]] = []
@@ -58,12 +59,12 @@ def test_sim_rob_joint_reordering_estop_and_sensors(monkeypatch: pytest.MonkeyPa
     )
     probe.create_subscription(
         RobotSensors,
-        "/booster_k1/sensors",
+        "/robot/sensors",
         lambda msg: sensors_received.append(msg),
         10,
     )
     js_pub = probe.create_publisher(JointState, "/joint_states", 10)
-    cmd_pub = probe.create_publisher(ActuationMiddle, "/booster_k1/actuation_middle", 10)
+    cmd_pub = probe.create_publisher(ActuationMiddle, "/robot/actuation_middle", 10)
 
     try:
         # Attende discovery locale dei topic
@@ -117,6 +118,22 @@ def test_sim_rob_joint_reordering_estop_and_sensors(monkeypatch: pytest.MonkeyPa
         assert rs.active_backend == RobotSensors.BACKEND_PINOCCHIO_PD
     finally:
         probe.destroy_node()
+        sim_node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_sim_rob_custom_namespace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verifica che i topic relativi si risolvano sotto un namespace custom."""
+    monkeypatch.setenv("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST")
+    rclpy.init()
+
+    sim_node = SimRobNode(use_rl=False, namespace="altro_robot")
+    try:
+        assert sim_node.get_namespace() == "/altro_robot"
+        assert sim_node._sensors_pub.topic_name == "/altro_robot/sensors"
+        assert sim_node._effort_pub.topic_name == "/joint_effort_controller/commands"
+    finally:
         sim_node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

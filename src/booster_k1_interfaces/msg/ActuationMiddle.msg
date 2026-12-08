@@ -1,4 +1,4 @@
-# Profiled & safe mid-level commands sent from Perceptor -> RobotBody (/booster_k1/actuation_middle)
+# Profiled & safe mid-level commands sent from Perceptor -> RobotBody (relative topic "actuation_middle", default /robot/actuation_middle)
 
 string BACKEND_RL_ONNX="rl_onnx"
 string BACKEND_PINOCCHIO_PD="pinocchio_pd"

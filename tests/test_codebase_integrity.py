@@ -84,3 +84,17 @@ def test_k1_walk_onnx_model_and_inference():
     actions = sess.run([out_meta.name], {in_meta.name: zeros})[0]
     assert actions.shape == (1, 20)
     assert np.all(np.isfinite(actions))
+
+
+def test_no_hardcoded_booster_k1_topics():
+    """Verifica l'assenza di topic ROS 2 con prefisso '/booster_k1/' nel codice e nei config."""
+    msg_files = sorted((ROOT_DIR / "src" / "booster_k1_interfaces" / "msg").glob("*.msg"))
+    files_to_check = [
+        ROOT_DIR / "sim_rob.py",
+        ROOT_DIR / "src" / "booster_k1_sim" / "config" / "ros_gz_bridge.yaml",
+        ROOT_DIR / "src" / "booster_k1_description" / "urdf" / "k1_22dof_gazebo.urdf.xacro",
+        *msg_files,
+    ]
+    for path in files_to_check:
+        content = path.read_text(encoding="utf-8")
+        assert "/booster_k1/" not in content, f"Found '/booster_k1/' topic in {path}"

@@ -1,4 +1,4 @@
-# Behavioral intent sent from Brain -> Perceptor (/booster_k1/commands)
+# Behavioral intent sent from Brain -> Perceptor (relative topic "commands", default /robot/commands)
 
 string BACKEND_RL_ONNX="rl_onnx"
 string BACKEND_PINOCCHIO_PD="pinocchio_pd"

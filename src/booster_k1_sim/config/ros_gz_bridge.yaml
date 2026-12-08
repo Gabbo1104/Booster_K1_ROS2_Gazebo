@@ -22,8 +22,8 @@
   lazy: false
   direction: GZ_TO_ROS
 
-- ros_topic_name: "/booster_k1/odom"
-  gz_topic_name: "/booster_k1/odom"
+- ros_topic_name: "/robot/odom"
+  gz_topic_name: "/robot/odom"
   ros_type_name: "nav_msgs/msg/Odometry"
   gz_type_name: "gz.msgs.Odometry"
   lazy: false

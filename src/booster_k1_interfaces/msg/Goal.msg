@@ -1,4 +1,4 @@
-# Goal sent from UserInterface -> Brain (/booster_k1/goal)
+# Goal sent from UserInterface -> Brain (relative topic "goal", default /robot/goal)
 
 string MODE_STAND="stand"
 string MODE_WALK_VEL="walk_vel"
