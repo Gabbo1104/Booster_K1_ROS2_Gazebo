@@ -36,6 +36,7 @@ def _build_runtime_actions(context, *args, **kwargs):
     use_sim_time = LaunchConfiguration("use_sim_time").perform(context).lower() == "true"
     spawn_z = LaunchConfiguration("spawn_z").perform(context)
     world_path = LaunchConfiguration("world").perform(context)
+    robot_ns = LaunchConfiguration("namespace").perform(context).strip("/") or "robot"
 
     xacro_path = os.path.join(pkg_description, "urdf", "k1_22dof_gazebo.urdf.xacro")
     controllers_yaml_path = os.path.join(pkg_description, "config", "ros2_controllers.yaml")
@@ -88,6 +89,7 @@ def _build_runtime_actions(context, *args, **kwargs):
                 "use_sim_time": use_sim_time,
             }
         ],
+        remappings=[("/robot/odom", f"/{robot_ns}/odom")],
     )
 
     ros_gz_image = Node(
@@ -225,6 +227,11 @@ def generate_launch_description() -> LaunchDescription:
                 "world",
                 default_value=default_world,
                 description="Absolute path to the Gazebo SDF world file.",
+            ),
+            DeclareLaunchArgument(
+                "namespace",
+                default_value="robot",
+                description="ROS 2 namespace for robot-agnostic topics (/<namespace>/...).",
             ),
             SetEnvironmentVariable("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST"),
             SetEnvironmentVariable(

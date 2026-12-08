@@ -24,7 +24,7 @@ Questa guida riassume in modo pratico tutto quello che è già pronto nei pacche
 
 - [`pyproject.toml`](../pyproject.toml) e [`.vscode/settings.json`](../.vscode/settings.json): configurazioni per far riconoscere `.venv`, `tests/` e i pacchetti ROS 2 a VS Code / Pylance.
 - [`robot_agent.py`](../robot_agent.py): ✅ **Passo 1 completato** (`RobotAgent` in puro Python con controllo PD `@numba.njit`, `reset`, `update_joints`, `update_imu`, `set_command`, `is_fallen`, `step`, segnaposto `_update_policy_target`), verificato in [`tests/test_robot_agent.py`](../tests/test_robot_agent.py).
-- [`sim_rob.py`](../sim_rob.py): ✅ **Passo 1 completato** (`SimRobNode` ROS 2 a 500 Hz collegato a `/joint_states`, `/imu/data`, `/booster_k1/odom`, `/booster_k1/actuation_middle`, `/joint_effort_controller/commands` e `/booster_k1/sensors`), verificato in [`tests/test_sim_rob.py`](../tests/test_sim_rob.py).
+- [`sim_rob.py`](../sim_rob.py): ✅ **Passo 1 completato** (`SimRobNode` ROS 2 a 500 Hz con `namespace="robot"` collegato a `/joint_states`, `/imu/data`, `/robot/odom`, `/robot/actuation_middle`, `/joint_effort_controller/commands` e `/robot/sensors`), verificato in [`tests/test_sim_rob.py`](../tests/test_sim_rob.py).
 - [`perceptor.py`](../perceptor.py) e [`brain.py`](../brain.py): ⏳ **Da convertire da CoppeliaSim/MQTT a ROS 2 nei Passi 3 e 4**.
 
 ---
@@ -58,19 +58,21 @@ Appena si avvia `ros2 launch booster_k1_sim bringup.launch.py`, questi topic esi
 | `/joint_states` | `sensor_msgs/msg/JointState` | Gazebo $\to$ `sim_rob` (500 Hz) | Posizione `msg.position`, velocità `msg.velocity` e coppia `msg.effort` dei **22 giunti**, già nell'ordine esatto di `CANONICAL_JOINTS`. |
 | `/imu/data` | `sensor_msgs/msg/Imu` | Gazebo $\to$ `sim_rob` (500 Hz) | Quaternione orientamento tronco (`msg.orientation.x, y, z, w`) e giroscopio (`msg.angular_velocity.x, y, z`). Serve per equilibrio e rilevamento caduta. |
 | `/joint_effort_controller/commands` | `std_msgs/msg/Float64MultiArray` | `sim_rob` $\to$ Gazebo (500 Hz) | **Comanda i 22 motori (`actuation_low`)**: si inseriscono le 22 coppie in `msg.data = coppie.tolist()` e si pubblica. |
-| `/booster_k1/odom` | `nav_msgs/msg/Odometry` | Gazebo $\to$ `sim_rob` (200 Hz) | Posizione `(x, y, z)` e velocità del tronco nel mondo (`msg.pose.pose`, `msg.twist.twist`). |
+| `/robot/odom` | `nav_msgs/msg/Odometry` | Gazebo $\to$ `sim_rob` (200 Hz) | Posizione `(x, y, z)` e velocità del tronco nel mondo (`msg.pose.pose`, `msg.twist.twist`). |
 | `/rgbd_camera/image` | `sensor_msgs/msg/Image` | Gazebo $\to$ `perceptor` (30 Hz) | Immagine RGB `320x240` della telecamera sulla testa (es. per rilevare la palla rossa). |
 | `/rgbd_camera/depth_image` | `sensor_msgs/msg/Image` | Gazebo $\to$ `perceptor` (30 Hz) | Mappa di profondità `320x240` con le distanze in metri (sostituisce i sensori di distanza del vecchio esercizio). |
 
 ### Gruppo B — Topic tra i livelli Python (sostituiscono i vecchi topic MQTT)
 
-| Vecchio canale MQTT | Nuovo Topic ROS 2 | Tipo Messaggio (`booster_k1_interfaces.msg`) | Direzione |
+I nodi Python usano **topic relativi senza `/` iniziale** (`"sensors"`, `"actuation_middle"`, `"percepts"`, `"commands"`, `"goal"`, `"odom"`) con `namespace="robot"` di default, così risultano `/robot/...` ma restano riutilizzabili su qualsiasi robot cambiando semplicemente il namespace.
+
+| Vecchio canale MQTT | Nuovo Topic ROS 2 *(relativo $\to$ default)* | Tipo Messaggio (`booster_k1_interfaces.msg`) | Direzione |
 | :--- | :--- | :--- | :--- |
-| `"robot_body/sensors"` | `/booster_k1/sensors` | [`RobotSensors.msg`](../src/booster_k1_interfaces/msg/RobotSensors.msg) | `sim_rob` $\to$ `perceptor` |
-| `"perceptor/actuation"` | `/booster_k1/actuation_middle` | [`ActuationMiddle.msg`](../src/booster_k1_interfaces/msg/ActuationMiddle.msg) | `perceptor` $\to$ `sim_rob` |
-| `"perceptor/percepts"` | `/booster_k1/percepts` | [`Percepts.msg`](../src/booster_k1_interfaces/msg/Percepts.msg) | `perceptor` $\to$ `brain` |
-| `"brain/commands"` | `/booster_k1/commands` | [`BrainCommand.msg`](../src/booster_k1_interfaces/msg/BrainCommand.msg) | `brain` $\to$ `perceptor` |
-| *(nuovo, opzionale)* | `/booster_k1/goal` | [`Goal.msg`](../src/booster_k1_interfaces/msg/Goal.msg) | Terminale / UI $\to$ `brain` |
+| `"robot_body/sensors"` | `"sensors"` $\to$ `/robot/sensors` | [`RobotSensors.msg`](../src/booster_k1_interfaces/msg/RobotSensors.msg) | `sim_rob` $\to$ `perceptor` |
+| `"perceptor/actuation"` | `"actuation_middle"` $\to$ `/robot/actuation_middle` | [`ActuationMiddle.msg`](../src/booster_k1_interfaces/msg/ActuationMiddle.msg) | `perceptor` $\to$ `sim_rob` |
+| `"perceptor/percepts"` | `"percepts"` $\to$ `/robot/percepts` | [`Percepts.msg`](../src/booster_k1_interfaces/msg/Percepts.msg) | `perceptor` $\to$ `brain` |
+| `"brain/commands"` | `"commands"` $\to$ `/robot/commands` | [`BrainCommand.msg`](../src/booster_k1_interfaces/msg/BrainCommand.msg) | `brain` $\to$ `perceptor` |
+| *(nuovo, opzionale)* | `"goal"` $\to$ `/robot/goal` | [`Goal.msg`](../src/booster_k1_interfaces/msg/Goal.msg) | Terminale / UI $\to$ `brain` |
 
 **Schema base in codice `rclpy` (identico per tutti i nodi):**
 
@@ -102,9 +104,9 @@ Separare `robot_agent.py` da `sim_rob.py` mantiene il calcolo matematico isolato
 ### 2) [`sim_rob.py`](../sim_rob.py) — Il nodo ROS 2 di basso livello (`SIM_ROB` — ✅ Passo 1 completato)
 - **Cosa è stato implementato**: via `Simulator` e `paho.mqtt`, al loro posto la classe `SimRobNode(Node)` con `self._agent = RobotAgent(use_rl=use_rl)`, testata in [`tests/test_sim_rob.py`](../tests/test_sim_rob.py).
 - **Metodi implementati**:
-  - Sottoscrive `/joint_states` (`_on_joint_states`), `/imu/data` (`_on_imu`), `/booster_k1/odom` (`_on_odom`) e `/booster_k1/actuation_middle` (`_on_actuation_middle`).
+  - Sottoscrive `/joint_states` (`_on_joint_states`), `/imu/data` (`_on_imu`), `"odom"` $\to$ `/robot/odom` (`_on_odom`) e `"actuation_middle"` $\to$ `/robot/actuation_middle` (`_on_actuation_middle`).
   - In `_on_joint_states` (500 Hz) riordina all'occorrenza i 22 giunti, chiama `self._agent.update_joints(...)` + `self._agent.step()` e pubblica le 22 coppie su `/joint_effort_controller/commands`.
-  - Con un timer a 100 Hz (`_publish_sensors`) impacchetta giunti, IMU, odometria, `is_fallen()` e `loop_rate_hz` in `RobotSensors` su `/booster_k1/sensors`, mentre `send_zero_torques()` azzera i motori su `Ctrl+C`.
+  - Con un timer a 100 Hz (`_publish_sensors`) impacchetta giunti, IMU, odometria, `is_fallen()` e `loop_rate_hz` in `RobotSensors` su `"sensors"` $\to$ `/robot/sensors`, mentre `send_zero_torques()` azzera i motori su `Ctrl+C`.
 - **Librerie importate**:
   ```python
   import rclpy
@@ -122,8 +124,8 @@ Separare `robot_agent.py` da `sim_rob.py` mantiene il calcolo matematico isolato
   - **La media mobile esponenziale (`self._alpha`)**: utile per filtrare le velocità `(vx, vy, wz)` richieste dal `Brain` ed evitare scalini bruschi che farebbero perdere l'equilibrio al robot.
   - *Nota bug nel vecchio codice*: alla riga 96 era scritto `self._alpha * value + (1 - self._alpha * self._avg)`, mentre la formula corretta ha la parentesi chiusa prima: `self._alpha * value + (1 - self._alpha) * self._avg`.
 - **Cosa farà su ROS 2**:
-  - Legge `/rgbd_camera/depth_image`, divide l'immagine in 3 settori orizzontali (sinistra, centro, destra), ricava la distanza minima di ciascuno e pubblica `Percepts` su `/booster_k1/percepts`.
-  - Legge `BrainCommand` da `/booster_k1/commands`, addolcisce `(cmd_vx, cmd_vy, cmd_wz)` (rallentando se `obstacle_dist_center` è troppo bassa) e pubblica `ActuationMiddle` su `/booster_k1/actuation_middle`.
+  - Legge `/rgbd_camera/depth_image`, divide l'immagine in 3 settori orizzontali (sinistra, centro, destra), ricava la distanza minima di ciascuno e pubblica `Percepts` su `"percepts"` (`/robot/percepts`).
+  - Legge `BrainCommand` da `"commands"` (`/robot/commands`), addolcisce `(cmd_vx, cmd_vy, cmd_wz)` (rallentando se `obstacle_dist_center` è troppo bassa) e pubblica `ActuationMiddle` su `"actuation_middle"` (`/robot/actuation_middle`).
 - **Librerie da importare**:
   ```python
   import rclpy
@@ -139,9 +141,9 @@ Separare `robot_agent.py` da `sim_rob.py` mantiene il calcolo matematico isolato
 - **Cosa riciclare dal vecchio `brain.py`**:
   - Quasi tutta la struttura logica: il ciclo **`sense() -> plan() -> act()`** dentro `step()` e il confronto tra `min_left`, `min_right` e una soglia di sicurezza. (In [`PLAN.md`](./PLAN.md) è previsto `py_trees` per alberi comportamentali avanzati, ma per partire in modo incrementale la classe `Brain` con `sense/plan/act` va benissimo).
 - **Cosa cambia in pratica**:
-  - In `sense()` salva l'ultimo messaggio `Percepts` ricevuto da `/booster_k1/percepts` (che contiene già `obstacle_dist_left`, `obstacle_dist_center`, `obstacle_dist_right`).
+  - In `sense()` salva l'ultimo messaggio `Percepts` ricevuto da `"percepts"` (`/robot/percepts`, che contiene già `obstacle_dist_left`, `obstacle_dist_center`, `obstacle_dist_right`).
   - In `plan()` invece di stringhe `"forward"` / `"right"` / `"left"`, sceglie velocità numeriche (es. `vx=0.3, wz=0.0` per avanzare, oppure `vx=0.0, wz=±0.5` per ruotare).
-  - In `act()` pubblica `BrainCommand` su `/booster_k1/commands`.
+  - In `act()` pubblica `BrainCommand` su `"commands"` (`/robot/commands`).
 - **Librerie da importare**:
   ```python
   import rclpy

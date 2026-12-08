@@ -21,8 +21,8 @@ from robot_agent import CANONICAL_JOINTS, DEFAULT_JOINT_POS, RobotAgent
 class SimRobNode(Node):
     """Nodo ROS 2 di basso livello: legge Gazebo a 500 Hz e invia le coppie motori."""
 
-    def __init__(self, use_rl: bool = False) -> None:
-        super().__init__("sim_rob_node")
+    def __init__(self, use_rl: bool = False, namespace: str = "robot") -> None:
+        super().__init__("sim_rob_node", namespace=namespace)
         self._use_rl = use_rl
         self._agent = RobotAgent(use_rl=use_rl)
 
@@ -44,21 +44,20 @@ class SimRobNode(Node):
         self._effort_pub = self.create_publisher(
             Float64MultiArray, "/joint_effort_controller/commands", 10
         )
-        self._sensors_pub = self.create_publisher(RobotSensors, "/booster_k1/sensors", 10)
+        self._sensors_pub = self.create_publisher(RobotSensors, "sensors", 10)
 
         # Subscriber da Gazebo e dal Perceptor
         self.create_subscription(JointState, "/joint_states", self._on_joint_states, 10)
         self.create_subscription(Imu, "/imu/data", self._on_imu, 10)
-        self.create_subscription(Odometry, "/booster_k1/odom", self._on_odom, 10)
-        self.create_subscription(
-            ActuationMiddle, "/booster_k1/actuation_middle", self._on_actuation_middle, 10
-        )
+        self.create_subscription(Odometry, "odom", self._on_odom, 10)
+        self.create_subscription(ActuationMiddle, "actuation_middle", self._on_actuation_middle, 10)
 
         # Timer a 100 Hz (ogni 0.01 s) per inoltrare lo stato aggregato a Perceptor
         self.create_timer(0.01, self._publish_sensors)
 
         self.get_logger().info(
-            f"SimRobNode avviato (use_rl={self._use_rl}). In attesa di /joint_states da Gazebo..."
+            f"SimRobNode avviato (ns={self.get_namespace()}, use_rl={self._use_rl}). "
+            "In attesa di /joint_states da Gazebo..."
         )
 
     def _on_imu(self, msg: Imu) -> None:
@@ -69,7 +68,7 @@ class SimRobNode(Node):
         self._agent.update_imu((q.x, q.y, q.z, q.w), (w.x, w.y, w.z))
 
     def _on_odom(self, msg: Odometry) -> None:
-        """Salva l'ultima odometria del tronco ricevuta da /booster_k1/odom."""
+        """Salva l'ultima odometria del tronco dal topic relativo 'odom' (/robot/odom)."""
         self._last_odom = msg
 
     def _on_actuation_middle(self, msg: ActuationMiddle) -> None:
@@ -137,7 +136,7 @@ class SimRobNode(Node):
             self._last_rate_time = now
 
     def _publish_sensors(self) -> None:
-        """Pubblica lo stato aggregato dei 22 giunti e IMU su /booster_k1/sensors (100 Hz)."""
+        """Pubblica stato giunti e IMU sul topic relativo 'sensors' (/robot/sensors, 100 Hz)."""
         if not self._has_joints:
             return
 

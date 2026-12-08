@@ -78,12 +78,12 @@ flowchart TB
     end
 
     %% Topic ROS 2: Brain <-> Perceptor
-    b_act -->|"/booster_k1/commands (BrainCommand)"| p_on_cmd
-    p_percept -->|"/booster_k1/percepts (Percepts)"| b_on_percepts
+    b_act -->|"/robot/commands (BrainCommand)"| p_on_cmd
+    p_percept -->|"/robot/percepts (Percepts)"| b_on_percepts
 
     %% Topic ROS 2: Perceptor <-> SimRobNode
-    p_actuation -->|"/booster_k1/actuation_middle (ActuationMiddle)"| sr_cmd
-    sr_pub_sens -->|"/booster_k1/sensors (RobotSensors)"| p_on_sensors
+    p_actuation -->|"/robot/actuation_middle (ActuationMiddle)"| sr_cmd
+    sr_pub_sens -->|"/robot/sensors (RobotSensors)"| p_on_sensors
 
     %% Chiamate dirette Python: SimRobNode <-> RobotAgent
     sr_joints -->|"chiama"| ra_uj
@@ -95,7 +95,7 @@ flowchart TB
     %% Topic ROS 2: Gazebo <-> SimRobNode / Perceptor
     gz -->|"/joint_states (JointState @ 500 Hz)"| sr_joints
     gz -->|"/imu/data (Imu @ 500 Hz)"| sr_imu
-    gz -->|"/booster_k1/odom (Odometry @ 200 Hz)"| sr_odom
+    gz -->|"/robot/odom (Odometry @ 200 Hz)"| sr_odom
     gz -->|"/rgbd_camera/depth_image (Image @ 30 Hz)"| p_on_depth
     sr_joints -->|"/joint_effort_controller/commands (Float64MultiArray @ 500 Hz)"| gz
 
@@ -131,12 +131,12 @@ sequenceDiagram
 
     Note over SR,BR: Loop intermedio e alto (100 Hz / 30 Hz / 20 Hz) — percezione e decisioni
     SR->>RA: "is_fallen()"
-    SR->>PR: "/booster_k1/sensors (RobotSensors @ 100 Hz)"
+    SR->>PR: "/robot/sensors (RobotSensors @ 100 Hz)"
     GZ->>PR: "/rgbd_camera/depth_image (Image @ 30 Hz)"
-    PR->>BR: "/booster_k1/percepts (Percepts @ 30 Hz)"
+    PR->>BR: "/robot/percepts (Percepts @ 30 Hz)"
     BR->>BR: "step(): sense() -> plan() -> act()"
-    BR->>PR: "/booster_k1/commands (BrainCommand @ 20 Hz)"
-    PR->>SR: "/booster_k1/actuation_middle (ActuationMiddle @ 50 Hz)"
+    BR->>PR: "/robot/commands (BrainCommand @ 20 Hz)"
+    PR->>SR: "/robot/actuation_middle (ActuationMiddle @ 50 Hz)"
     SR->>RA: "set_command(vx, vy, wz, head_yaw, head_pitch, emergency_stop)"
 ```
 
@@ -165,12 +165,12 @@ sequenceDiagram
 
 | Funzione / Metodo | Topic in ingresso | Metodi `RobotAgent` chiamati | Topic in uscita | Frequenza / Trigger |
 | :--- | :--- | :--- | :--- | :--- |
-| `__init__(use_rl=False)` | — | `RobotAgent(use_rl=use_rl)` | Registra publisher e subscriber | All'avvio |
+| `__init__(use_rl=False, namespace="robot")` | — | `RobotAgent(use_rl=use_rl)` | Registra publisher e subscriber | All'avvio |
 | `_on_imu(msg: Imu)` | `/imu/data` | `update_imu(...)` | — | 500 Hz (da Gazebo) |
-| `_on_odom(msg: Odometry)` | `/booster_k1/odom` | — *(salva `_last_odom`)* | — | 200 Hz (da Gazebo) |
-| `_on_actuation_middle(msg: ActuationMiddle)` | `/booster_k1/actuation_middle` | `set_command(...)` | — | ~50 Hz (da `Perceptor`) |
+| `_on_odom(msg: Odometry)` | `/robot/odom` *(relativo `"odom"`)* | — *(salva `_last_odom`)* | — | 200 Hz (da Gazebo) |
+| `_on_actuation_middle(msg: ActuationMiddle)` | `/robot/actuation_middle` *(relativo `"actuation_middle"`)* | `set_command(...)` | — | ~50 Hz (da `Perceptor`) |
 | `_on_joint_states(msg: JointState)` | `/joint_states` | `update_joints(...)`, `step()` | `/joint_effort_controller/commands` | 500 Hz (da Gazebo) |
-| `_publish_sensors()` | — | `is_fallen()` | `/booster_k1/sensors` | 100 Hz (timer ROS 2) |
+| `_publish_sensors()` | — | `is_fallen()` | `/robot/sensors` *(relativo `"sensors"`)* | 100 Hz (timer ROS 2) |
 | `send_zero_torques()` | — | — | `/joint_effort_controller/commands` (22 zeri) | Su spegnimento (`Ctrl+C`) |
 | `main()` | — | — | Chiama `send_zero_torques()` in `finally` | Entrypoint script |
 
@@ -181,11 +181,11 @@ sequenceDiagram
 | Funzione / Metodo previsto | Topic in ingresso | Topic in uscita | Ruolo (dal vecchio file MQTT $\to$ ROS 2) |
 | :--- | :--- | :--- | :--- |
 | `__init__()` | Sottoscrive sensori, depth, comandi | Crea publisher `percepts`, `actuation_middle` | Sostituisce i 4 canali `paho.mqtt` con nodo `rclpy`. |
-| `_on_sensors(msg: RobotSensors)` | `/booster_k1/sensors` | — | Sostituisce `sensors()`: salva posa, assetto IMU e `is_fallen`. |
+| `_on_sensors(msg: RobotSensors)` | `/robot/sensors` *(relativo `"sensors"`)* | — | Sostituisce `sensors()`: salva posa, assetto IMU e `is_fallen`. |
 | `_on_depth_image(msg: Image)` | `/rgbd_camera/depth_image` | — | Converte con `CvBridge` e calcola min ostacoli sx/centro/dx. |
-| `_on_commands(msg: BrainCommand)` | `/booster_k1/commands` | — | Sostituisce `commands()`: memorizza intento grezzo del `Brain`. |
-| `percept()` | — | `/booster_k1/percepts` | Pubblica `Percepts` per il `Brain` (~30 Hz). |
-| `actuation()` | — | `/booster_k1/actuation_middle` | Filtra `(vx, vy, wz)` (media mobile `_alpha` + slowdown ostacoli) e pubblica (~50 Hz). |
+| `_on_commands(msg: BrainCommand)` | `/robot/commands` *(relativo `"commands"`)* | — | Sostituisce `commands()`: memorizza intento grezzo del `Brain`. |
+| `percept()` | — | `/robot/percepts` *(relativo `"percepts"`)* | Pubblica `Percepts` per il `Brain` (~30 Hz). |
+| `actuation()` | — | `/robot/actuation_middle` *(relativo `"actuation_middle"`)* | Filtra `(vx, vy, wz)` (media mobile `_alpha` + slowdown ostacoli) e pubblica (~50 Hz). |
 | `step()` | — | — | Chiama `percept()` e `actuation()` su timer ROS 2. |
 
 ---
@@ -194,12 +194,12 @@ sequenceDiagram
 
 | Funzione / Metodo previsto | Topic in ingresso | Topic in uscita | Ruolo (ciclo `sense -> plan -> act`) |
 | :--- | :--- | :--- | :--- |
-| `__init__()` | Sottoscrive `/booster_k1/percepts`, `/booster_k1/goal` | Crea publisher `/booster_k1/commands` | Sostituisce il client MQTT del vecchio `Brain`. |
-| `_on_percepts(msg: Percepts)` | `/booster_k1/percepts` | — | Salva l'ultimo stato ambientale percepito. |
-| `_on_goal(msg: Goal)` *(opzionale)* | `/booster_k1/goal` | — | Riceve obiettivi/modalità da terminale o UI. |
+| `__init__()` | Sottoscrive `"percepts"`, `"goal"` (`namespace="robot"`) | Crea publisher `"commands"` | Sostituisce il client MQTT del vecchio `Brain`. |
+| `_on_percepts(msg: Percepts)` | `/robot/percepts` *(relativo `"percepts"`)* | — | Salva l'ultimo stato ambientale percepito. |
+| `_on_goal(msg: Goal)` *(opzionale)* | `/robot/goal` *(relativo `"goal"`)* | — | Riceve obiettivi/modalità da terminale o UI. |
 | `sense()` | — | — | Acquisisce l'ultimo `Percepts` per il ciclo decisionale corrente. |
 | `plan()` | — | — | Decide `(cmd_vx, cmd_vy, cmd_wz)` in base agli ostacoli o al target. |
-| `act()` | — | `/booster_k1/commands` | Pubblica `BrainCommand` verso `Perceptor`. |
+| `act()` | — | `/robot/commands` *(relativo `"commands"`)* | Pubblica `BrainCommand` verso `Perceptor`. |
 | `step()` | — | — | Esegue in sequenza `sense()`, `plan()`, `act()` su timer (20 Hz). |
 
 ---
@@ -210,12 +210,12 @@ sequenceDiagram
 | :--- | :--- | :--- | :--- | :---: | :---: |
 | `/joint_states` | `sensor_msgs/msg/JointState` | Gazebo (`joint_state_broadcaster`) | `SimRobNode._on_joint_states` | 500 Hz | ✅ Attivo |
 | `/imu/data` | `sensor_msgs/msg/Imu` | Gazebo (`trunk_imu`) | `SimRobNode._on_imu` | 500 Hz | ✅ Attivo |
-| `/booster_k1/odom` | `nav_msgs/msg/Odometry` | Gazebo (`OdometryPublisher`) | `SimRobNode._on_odom` | 200 Hz | ✅ Attivo |
+| `/robot/odom` | `nav_msgs/msg/Odometry` | Gazebo (`OdometryPublisher`) | `SimRobNode._on_odom` | 200 Hz | ✅ Attivo |
 | `/joint_effort_controller/commands` | `std_msgs/msg/Float64MultiArray` | `SimRobNode._on_joint_states` | Gazebo (`joint_effort_controller`) | 500 Hz | ✅ Attivo |
 | `/rgbd_camera/image` | `sensor_msgs/msg/Image` | Gazebo (`rgbd_camera`) | `Perceptor` *(target visivo opz.)* | 30 Hz | ✅ Gazebo attivo · ⏳ Passo 3 |
 | `/rgbd_camera/depth_image` | `sensor_msgs/msg/Image` | Gazebo (`rgbd_camera`) | `Perceptor._on_depth_image` | 30 Hz | ✅ Gazebo attivo · ⏳ Passo 3 |
-| `/booster_k1/sensors` | `booster_k1_interfaces/msg/RobotSensors` | `SimRobNode._publish_sensors` | `Perceptor._on_sensors` | 100 Hz | ✅ Publisher attivo · ⏳ Perceptor |
-| `/booster_k1/actuation_middle` | `booster_k1_interfaces/msg/ActuationMiddle` | `Perceptor.actuation` | `SimRobNode._on_actuation_middle` | 50 Hz | ✅ Subscriber pronto · ⏳ Perceptor |
-| `/booster_k1/percepts` | `booster_k1_interfaces/msg/Percepts` | `Perceptor.percept` | `Brain._on_percepts` | 30 Hz | ⏳ Passi 3–4 |
-| `/booster_k1/commands` | `booster_k1_interfaces/msg/BrainCommand` | `Brain.act` | `Perceptor._on_commands` | 20 Hz | ⏳ Passi 3–4 |
-| `/booster_k1/goal` | `booster_k1_interfaces/msg/Goal` | Terminale / UI *(opzionale)* | `Brain._on_goal` | On-event | ⏳ Passo 4+ |
+| `/robot/sensors` | `booster_k1_interfaces/msg/RobotSensors` | `SimRobNode._publish_sensors` | `Perceptor._on_sensors` | 100 Hz | ✅ Publisher attivo · ⏳ Perceptor |
+| `/robot/actuation_middle` | `booster_k1_interfaces/msg/ActuationMiddle` | `Perceptor.actuation` | `SimRobNode._on_actuation_middle` | 50 Hz | ✅ Subscriber pronto · ⏳ Perceptor |
+| `/robot/percepts` | `booster_k1_interfaces/msg/Percepts` | `Perceptor.percept` | `Brain._on_percepts` | 30 Hz | ⏳ Passi 3–4 |
+| `/robot/commands` | `booster_k1_interfaces/msg/BrainCommand` | `Brain.act` | `Perceptor._on_commands` | 20 Hz | ⏳ Passi 3–4 |
+| `/robot/goal` | `booster_k1_interfaces/msg/Goal` | Terminale / UI *(opzionale)* | `Brain._on_goal` | On-event | ⏳ Passo 4+ |

@@ -945,7 +945,7 @@
       <odom_frame>odom</odom_frame>
       <robot_base_frame>trunk</robot_base_frame>
       <odom_publish_frequency>200</odom_publish_frequency>
-      <odom_topic>/booster_k1/odom</odom_topic>
+      <odom_topic>/robot/odom</odom_topic>
       <dimensions>3</dimensions>
     </plugin>
   </gazebo>

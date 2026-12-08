@@ -26,13 +26,13 @@ flowchart TB
         gz[("Gazebo Sim 10 + DART + gz_ros2_control")]
     end
 
-    ui -->|"/booster_k1/goal (Goal.msg)"| brain
-    brain -->|"/booster_k1/commands (BrainCommand.msg)"| perceptor
-    perceptor -->|"/booster_k1/actuation_middle (ActuationMiddle.msg)"| rob
-    perceptor -->|"/booster_k1/percepts (Percepts.msg)"| brain
+    ui -->|"/robot/goal (Goal.msg)"| brain
+    brain -->|"/robot/commands (BrainCommand.msg)"| perceptor
+    perceptor -->|"/robot/actuation_middle (ActuationMiddle.msg)"| rob
+    perceptor -->|"/robot/percepts (Percepts.msg)"| brain
     rob -->|"/joint_effort_controller/commands (actuation_low @ 500 Hz)"| gz
     gz -->|"/joint_states, /imu/data, /rgbd_camera/* (sensors_raw)"| rob
-    rob -->|"/booster_k1/sensors (RobotSensors.msg)"| perceptor
+    rob -->|"/robot/sensors (RobotSensors.msg)"| perceptor
 
     classDef proc fill:#e8f1ff,stroke:#2b6cb0,color:#1a365d
     classDef simnode fill:#fff4e5,stroke:#c05621,color:#7b341e
@@ -44,11 +44,11 @@ flowchart TB
 
 | Arco in `architecture.md` | Topic ROS 2 | Tipo Messaggio | Frequenza |
 | :--- | :--- | :--- | :--- |
-| `ui -->\|"goal"\| brain` | `/booster_k1/goal` | `booster_k1_interfaces/msg/Goal` | On-event / 20 Hz |
-| `brain -->\|"commands"\| perceptor` | `/booster_k1/commands` | `booster_k1_interfaces/msg/BrainCommand` | 20 Hz |
-| `perceptor -->\|"percepts"\| brain` | `/booster_k1/percepts` | `booster_k1_interfaces/msg/Percepts` | 30–50 Hz |
-| `perceptor -->\|"actuation_middle"\| rob` | `/booster_k1/actuation_middle` | `booster_k1_interfaces/msg/ActuationMiddle` | 50 Hz |
-| `rob -->\|"sensors"\| perceptor` | `/booster_k1/sensors` | `booster_k1_interfaces/msg/RobotSensors` | 100–200 Hz |
+| `ui -->\|"goal"\| brain` | `/robot/goal` *(relativo `"goal"`)* | `booster_k1_interfaces/msg/Goal` | On-event / 20 Hz |
+| `brain -->\|"commands"\| perceptor` | `/robot/commands` *(relativo `"commands"`)* | `booster_k1_interfaces/msg/BrainCommand` | 20 Hz |
+| `perceptor -->\|"percepts"\| brain` | `/robot/percepts` *(relativo `"percepts"`)* | `booster_k1_interfaces/msg/Percepts` | 30–50 Hz |
+| `perceptor -->\|"actuation_middle"\| rob` | `/robot/actuation_middle` *(relativo `"actuation_middle"`)* | `booster_k1_interfaces/msg/ActuationMiddle` | 50 Hz |
+| `rob -->\|"sensors"\| perceptor` | `/robot/sensors` *(relativo `"sensors"`)* | `booster_k1_interfaces/msg/RobotSensors` | 100–200 Hz |
 | `rob -->\|"actuation_low"\| gz` | `/joint_effort_controller/commands` | `std_msgs/msg/Float64MultiArray` | 500 Hz |
 | `gz -->\|"sensors_raw"\| rob` | `/joint_states`, `/imu/data`, `/rgbd_camera/*` | Standard ROS 2 + `sensor_msgs` | 30–500 Hz |
 
