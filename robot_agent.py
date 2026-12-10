@@ -1,37 +1,70 @@
 """
-RobotBody / RobotAgent
-Vedi: architecture.md
-Segnali gestiti:
-    - in:  stato grezzo da Gazebo (joint_states + IMU) e comandi da Perceptor
-    - out: 22 coppie motori (actuation_low @ 500 Hz) e stato sensori per Perceptor
+RobotBody / RobotAgent — Motore matematico puro del livello SIM_ROB.
+
+Vedi anche: ``wiki/architecture.md``, ``wiki/GUIDA_ARCHITETTURA_E_NODI.md``
+e ``wiki/MAPPA_METODI_E_TOPIC.md``.
+
+Questo modulo isola tutta la logica matematica e di controllo a basso livello del
+robot umanoide bipede Booster K1 (22 DoF) **senza alcun import ROS 2** (``rclpy``):
+- E' facile da testare in isolamento con ``pytest`` senza avviare Gazebo.
+- Viene istanziato da ``SimRobNode`` (in ``sim_rob.py``), che si occupa di
+  leggere i topic ROS 2 da Gazebo/Perceptor e pubblicare le coppie ai motori.
+
+Modalita' operative supportate (selezionate da ``use_rl``):
+1. ``use_rl=False`` (Passo 1 — Postura eretta PD a 500 Hz):
+   Mantiene la posa eretta sicura ``DEFAULT_JOINT_POS`` su gambe e braccia,
+   orientando i 2 giunti della testa secondo i comandi ricevuti.
+2. ``use_rl=True`` (Passo 2 — Locomozione RL ONNX a 50 Hz + PD a 500 Hz):
+   Ogni ``decimation`` cicli (di default 10, cioe' 500 Hz / 10 = 50 Hz) esegue la
+   rete neurale ufficiale ``k1_walk.onnx`` tramite ONNX Runtime per aggiornare i
+   target articolari di gambe e braccia; ad ogni ciclo a 500 Hz il regolatore PD
+   compilato con Numba converte gli angoli target nelle 22 coppie ai motori.
+
+Segnali gestiti concettualmente:
+- in:  stato dei 22 giunti e IMU da Gazebo + comandi ``(vx, vy, wz, testa, estop)``
+- out: 22 coppie motori in Nm (``actuation_low`` @ 500 Hz) e flag caduta
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+import math  # Funzioni trigonometriche scalari per yaw IMU e correzione rotta
+from pathlib import Path  # Risoluzione portabile del percorso del modello ONNX
 
-import numba
-import numpy as np
-import onnxruntime as ort
+import numba  # Compilazione JIT LLVM (@njit) per il loop PD 500 Hz sub-microsecondo
+import numpy as np  # Calcolo vettoriale ad alte prestazioni su array contigui float32
+import onnxruntime as ort  # Esecuzione su CPU della policy RL k1_walk.onnx (senza PyTorch)
 
-# Ordine canonico dei 22 giunti (identico a ros2_controllers.yaml e RobotSensors.msg)
+# ==============================================================================
+# 1. Mappature dei giunti: ordine canonico (22 DoF) vs ordine policy ONNX (20 DoF)
+# ==============================================================================
+
+# Ordine canonico dei 22 giunti attuati del Booster K1.
+# Deve coincidere esattamente con:
+# - ``src/booster_k1_description/config/ros2_controllers.yaml``
+# - gli indici di ``RobotSensors.msg``
+# - l'array delle 22 coppie inviato su ``/joint_effort_controller/commands``
 CANONICAL_JOINTS: tuple[str, ...] = (
+    # [0..1] Testa (2 DoF) — controllati direttamente, non dalla policy di camminata
     "aahead_yaw_joint",
     "aahead_pitch_joint",
+    # [2..5] Braccio sinistro (4 DoF)
     "aaleft_shoulder_pitch_joint",
     "left_shoulder_roll_joint",
     "left_elbow_pitch_joint",
     "left_elbow_yaw_joint",
+    # [6..9] Braccio destro (4 DoF)
     "aaright_shoulder_pitch_joint",
     "right_shoulder_roll_joint",
     "right_elbow_pitch_joint",
     "right_elbow_yaw_joint",
+    # [10..15] Gamba sinistra (6 DoF)
     "left_hip_pitch_joint",
     "left_hip_roll_joint",
     "left_hip_yaw_joint",
     "left_knee_pitch_joint",
     "left_ankle_pitch_joint",
     "left_ankle_roll_joint",
+    # [16..21] Gamba destra (6 DoF)
     "right_hip_pitch_joint",
     "right_hip_roll_joint",
     "right_hip_yaw_joint",
@@ -40,7 +73,11 @@ CANONICAL_JOINTS: tuple[str, ...] = (
     "right_ankle_roll_joint",
 )
 
-# Ordine dei 20 giunti usati dalla policy RL k1_walk.onnx (esclusi i 2 giunti testa)
+# Ordine dei 20 giunti atteso in input e restituito in output da ``k1_walk.onnx``.
+# Rispetto a ``CANONICAL_JOINTS``:
+# 1. Esclude i 2 giunti della testa (che restano liberi di ruotare per guardare il target).
+# 2. Alterna sinistra e destra per livello anatomico, seguendo l'ordine esportato da Isaac Lab.
+# Per tradurre tra i due ordini usiamo la mappa di indici ``self._joint_policy_idx``.
 POLICY_JOINTS: tuple[str, ...] = (
     "aaleft_shoulder_pitch_joint",
     "aaright_shoulder_pitch_joint",
@@ -64,118 +101,180 @@ POLICY_JOINTS: tuple[str, ...] = (
     "right_ankle_roll_joint",
 )
 
-# Parametri ufficiali K1WalkControllerCfg (BoosterRobotics/booster_deploy)
+# ==============================================================================
+# 2. Parametri fisici e guadagni PD ufficiali (K1WalkControllerCfg)
+# ==============================================================================
+# Tutti i vettori usano ``np.float32`` per compatibilita' diretta con ONNX Runtime
+# e per massimizzare la velocita' SIMD nelle funzioni compilate con Numba.
+
+# Posa articolare di riferimento a riposo/camminata [rad] nell'ordine di CANONICAL_JOINTS.
+# Nota biomeccanica: hip_pitch (-0.15) + knee_pitch (+0.30) + ankle_pitch (-0.15) = 0.0,
+# quindi le ginocchia sono leggermente flesse (no singolarita') e le suole parallele al suolo.
 DEFAULT_JOINT_POS = np.array(
     [
-        0.0,
-        0.0,
-        0.2,
-        -1.25,
-        0.0,
-        -0.5,
-        0.2,
-        1.25,
-        0.0,
-        0.5,
-        -0.15,
-        0.0,
-        0.0,
-        0.3,
-        -0.15,
-        0.0,
-        -0.15,
-        0.0,
-        0.0,
-        0.3,
-        -0.15,
-        0.0,
+        0.0,  # [0]  aahead_yaw_joint (testa centrata)
+        0.0,  # [1]  aahead_pitch_joint
+        0.2,  # [2]  aaleft_shoulder_pitch_joint (braccio sx leggermente avanti)
+        -1.25,  # [3]  left_shoulder_roll_joint (braccio sx abbassato lungo il fianco)
+        0.0,  # [4]  left_elbow_pitch_joint
+        -0.5,  # [5]  left_elbow_yaw_joint (avambraccio sx leggermente ruotato)
+        0.2,  # [6]  aaright_shoulder_pitch_joint (braccio dx simmetrico)
+        1.25,  # [7]  right_shoulder_roll_joint (braccio dx abbassato lungo il fianco)
+        0.0,  # [8]  right_elbow_pitch_joint
+        0.5,  # [9]  right_elbow_yaw_joint
+        -0.15,  # [10] left_hip_pitch_joint (gamba sx: -0.15 + 0.30 - 0.15 = 0.0)
+        0.0,  # [11] left_hip_roll_joint
+        0.0,  # [12] left_hip_yaw_joint
+        0.3,  # [13] left_knee_pitch_joint (ginocchio sx flesso)
+        -0.15,  # [14] left_ankle_pitch_joint (piede sx piatto sul terreno)
+        0.0,  # [15] left_ankle_roll_joint
+        -0.15,  # [16] right_hip_pitch_joint (gamba dx simmetrica)
+        0.0,  # [17] right_hip_roll_joint
+        0.0,  # [18] right_hip_yaw_joint
+        0.3,  # [19] right_knee_pitch_joint
+        -0.15,  # [20] right_ankle_pitch_joint
+        0.0,  # [21] right_ankle_roll_joint
     ],
     dtype=np.float32,
 )
 
+# Rigidezza proporzionale Kp [Nm/rad] ("molla virtuale" verso q_target).
+# Bassa su testa (4) e braccia (20), elevata su anche/ginocchia (100) e caviglie (65)
+# per sostenere il peso del corpo ed eseguire i passi con precisione.
 KP = np.array(
     [
-        4.0,
-        4.0,
-        20.0,
-        20.0,
-        20.0,
-        20.0,
-        20.0,
-        20.0,
-        20.0,
-        20.0,
-        100.0,
-        100.0,
-        100.0,
-        100.0,
-        65.0,
-        65.0,
-        100.0,
-        100.0,
-        100.0,
-        100.0,
-        65.0,
-        65.0,
+        4.0,  # [0]  testa yaw
+        4.0,  # [1]  testa pitch
+        20.0,  # [2]  braccio sx: spalla pitch
+        20.0,  # [3]  spalla roll
+        20.0,  # [4]  gomito pitch
+        20.0,  # [5]  gomito yaw
+        20.0,  # [6]  braccio dx: spalla pitch
+        20.0,  # [7]  spalla roll
+        20.0,  # [8]  gomito pitch
+        20.0,  # [9]  gomito yaw
+        100.0,  # [10] gamba sx: anca pitch
+        100.0,  # [11] anca roll
+        100.0,  # [12] anca yaw
+        100.0,  # [13] ginocchio pitch
+        65.0,  # [14] caviglia pitch
+        65.0,  # [15] caviglia roll
+        100.0,  # [16] gamba dx: anca pitch
+        100.0,  # [17] anca roll
+        100.0,  # [18] anca yaw
+        100.0,  # [19] ginocchio pitch
+        65.0,  # [20] caviglia pitch
+        65.0,  # [21] caviglia roll
     ],
     dtype=np.float32,
 )
 
+# Smorzamento derivativo Kd [Nm*s/rad] ("freno viscoso" proporzionale a -dq).
+# Frena il moto dei giunti smorzando vibrazioni e rimbalzi ad alta frequenza.
 KD = np.array(
     [
+        1.0,  # [0..1] testa
         1.0,
+        2.0,  # [2..5] braccio sx
+        2.0,
+        2.0,
+        2.0,
+        2.0,  # [6..9] braccio dx
+        2.0,
+        2.0,
+        2.0,
+        2.0,  # [10..13] gamba sx (anca e ginocchio)
+        2.0,
+        2.0,
+        2.0,
+        1.0,  # [14..15] caviglia sx (smorzamento piu' leggero per seguire il terreno)
         1.0,
+        2.0,  # [16..19] gamba dx (anca e ginocchio)
         2.0,
         2.0,
         2.0,
-        2.0,
-        2.0,
-        2.0,
-        2.0,
-        2.0,
-        2.0,
-        2.0,
-        2.0,
-        2.0,
-        1.0,
-        1.0,
-        2.0,
-        2.0,
-        2.0,
-        2.0,
-        1.0,
+        1.0,  # [20..21] caviglia dx
         1.0,
     ],
     dtype=np.float32,
 )
 
+# Limiti massimi di coppia erogabile [Nm] per ciascun motore (saturazione simmetrica +-limit).
+# Proteggono gli attuatori fisici ed evitano impulsi di coppia eccessivi nel solver DART.
 EFFORT_LIMIT = np.array(
     [
+        6.0,  # [0..1] testa (motori leggeri)
         6.0,
-        6.0,
+        14.0,  # [2..5] braccio sx
         14.0,
         14.0,
         14.0,
+        14.0,  # [6..9] braccio dx
         14.0,
         14.0,
         14.0,
-        14.0,
-        14.0,
-        30.0,
-        20.0,
-        15.0,
-        35.0,
-        24.0,
-        15.0,
-        30.0,
-        20.0,
-        15.0,
-        35.0,
-        24.0,
-        15.0,
+        30.0,  # [10] gamba sx: anca pitch
+        20.0,  # [11] anca roll
+        15.0,  # [12] anca yaw
+        35.0,  # [13] ginocchio pitch (coppia massima piu' alta del robot)
+        24.0,  # [14] caviglia pitch
+        15.0,  # [15] caviglia roll
+        30.0,  # [16] gamba dx: anca pitch
+        20.0,  # [17] anca roll
+        15.0,  # [18] anca yaw
+        35.0,  # [19] ginocchio pitch
+        24.0,  # [20] caviglia pitch
+        15.0,  # [21] caviglia roll
     ],
     dtype=np.float32,
 )
+
+# ==============================================================================
+# 3. Parametri della policy RL K1LocomotionPolicyCfg e limiti VelocityCommandCfg
+# ==============================================================================
+
+# Dimensione di un singolo frame di osservazione (69 float):
+#   3 (gyro) + 3 (proj_gravity) + 3 (cmd_vel) + 20 (q - q_def) + 20 (dq * 0.1) + 20 (last_action)
+OBS_DIM: int = 69
+# Lunghezza della finestra storica: 10 frame * 69 = 690 ingressi (0.2 s di memoria a 50 Hz),
+# indispensabile perche' una rete MLP senza stato ricorrente deduca dinamica e contatti.
+HISTORY_LEN: int = 10
+# Fattore di normalizzazione applicato alle velocita' dei giunti [rad/s] nell'osservazione.
+OBS_DOF_VEL_SCALE: float = 0.1
+# Limiti di saturazione simmetrica su osservazioni in ingresso e azioni grezze in uscita.
+CLIP_OBS: float = 100.0
+CLIP_ACTION: float = 100.0
+# Scala azione: trasforma l'uscita della rete in scostamento [rad] rispetto a DEFAULT_JOINT_POS.
+ACTION_SCALE: float = 0.25
+# Coefficiente del filtro passa-basso esponenziale sui target (0.2 * vecchio + 0.8 * nuovo):
+# ammorbidisce le transizioni a 50 Hz prima che il loop PD a 500 Hz generi le coppie.
+ACTION_FILTER: float = 0.8
+# Offset ufficiale di calibrazione sul gomito destro prima di moltiplicare per ACTION_SCALE:
+# compensa uno scarto di addestramento mantenendo simmetriche le braccia durante la camminata.
+RIGHT_ELBOW_ACTION_OFFSET: float = 0.2
+
+# Inviluppo di velocita' visto durante l'addestramento della policy (VelocityCommandCfg).
+# Nota l'asimmetria longitudinale: il robot cammina molto piu' veloce in avanti che all'indietro.
+VX_MIN: float = -0.3  # Indietro massimo [m/s]
+VX_MAX: float = 1.6  # Avanti massimo [m/s]
+VY_MAX: float = 0.3  # Camminata laterale massima +-0.3 [m/s]
+WZ_MAX: float = 1.8  # Rotazione sul posto (yaw) massima +-1.8 [rad/s]
+
+# Limiti di accelerazione (slew-rate) per step a 50 Hz (dt = 0.02 s):
+# evitano strappi istantanei 0 -> vx che sbilanciano il robot alla partenza.
+MAX_DVX_STEP: float = 0.02  # 1.0 m/s^2 a 50 Hz
+MAX_DVY_STEP: float = 0.015  # 0.75 m/s^2 a 50 Hz
+MAX_DWZ_STEP: float = 0.06  # 3.0 rad/s^2 a 50 Hz
+
+# Mantenimento rotta (Heading Hold) su yaw IMU quando wz richiesto e' nullo:
+# compensa l'assenza dell'angolo assoluto di imbardata nelle 69 osservazioni.
+HEADING_KP: float = 1.5  # Guadagno proporzionale correzione rotta [(rad/s)/rad]
+HEADING_WZ_MAX: float = 0.5  # Correzione massima di sterzata [rad/s]
+
+
+# ==============================================================================
+# 4. Funzioni matematiche critiche compilate JIT con Numba (@njit)
+# ==============================================================================
 
 
 @numba.njit(cache=True)
@@ -187,19 +286,35 @@ def _pd_torques(
     kd: np.ndarray,
     limit: np.ndarray,
 ) -> np.ndarray:
-    """Legge PD compilata a 500 Hz con saturazione di coppia."""
+    """Calcola a 500 Hz le 22 coppie PD con saturazione entro ``[-limit, +limit]``.
+
+    Decorata con ``@numba.njit(cache=True)`` per compilare il ciclo in codice
+    macchina nativo LLVM e salvarlo su disco (latenza tipica ~1.8 us).
+
+    Formula implementata:
+        ``tau = clip(kp * (q_target - q) - kd * dq, -limit, +limit)``
+    - ``kp * (q_target - q)``: richiamo proporzionale verso la posa desiderata.
+    - ``- kd * dq``: smorzamento viscoso che frena la velocita' articolare.
+    """
     tau = kp * (q_target - q) - kd * dq
     return np.clip(tau, -limit, limit)
 
 
 @numba.njit(cache=True)
 def _projected_gravity_from_xyzw(qx: float, qy: float, qz: float, qw: float) -> np.ndarray:
-    """Ruota il vettore gravità mondo [0, 0, -1] nel frame del tronco (quaternione ROS xyzw)."""
+    """Ruota il vettore gravita' mondo ``[0, 0, -1]`` nel frame locale del tronco.
+
+    Usa il quaternione unitario fornito dall'IMU ROS nella convenzione ``(x, y, z, w)``
+    applicando la rotazione inversa (coniugato del quaternione) tramite formula
+    vettoriale di Rodrigues, senza costruire matrici 3x3 ne' chiamare sin/cos:
+    - Robot perfettamente eretto ``(0, 0, 0, 1)`` -> ``[0.0, 0.0, -1.0]``.
+    - Robot inclinato di 90 gradi -> la componente ``z`` diventa ``0.0``.
+    """
     # t = 2 * cross([qx, qy, qz], [0, 0, -1])
     tx = -2.0 * qy
     ty = 2.0 * qx
     tz = 0.0
-    # v - qw * t + cross([qx, qy, qz], t)
+    # Rotazione inversa di v=[0, 0, -1]: v - qw * t + cross([qx, qy, qz], t)
     gx = -qw * tx + (qy * tz - qz * ty)
     gy = -qw * ty + (qz * tx - qx * tz)
     gz = -1.0 - qw * tz + (qx * ty - qy * tx)
@@ -210,9 +325,19 @@ def _projected_gravity_from_xyzw(qx: float, qy: float, qz: float, qw: float) -> 
     return out
 
 
+# ==============================================================================
+# 5. Classe principale RobotAgent
+# ==============================================================================
+
+
 class RobotAgent:
-    """
-    Will expose the simulated robot methods
+    """Controllore matematico puro del Booster K1 (PD 500 Hz + policy RL 50 Hz).
+
+    Ciclo di utilizzo tipico da parte del nodo ROS 2 (``SimRobNode``):
+    1. A ogni messaggio ``/imu/data`` -> ``update_imu(quat_xyzw, gyro_xyz)``
+    2. A ogni comando dal Perceptor -> ``set_command(vx, vy, wz, ...)``
+    3. A ogni messaggio ``/joint_states`` (500 Hz) -> ``update_joints(...)`` seguito
+       da ``torques = step()`` per ottenere le 22 coppie da inviare a Gazebo.
     """
 
     def __init__(
@@ -220,54 +345,92 @@ class RobotAgent:
         onnx_path: str | Path = "src/booster_k1_control/models/k1_walk.onnx",
         decimation: int = 10,
         use_rl: bool = False,
+        kd_scale: float = 1.0,
     ) -> None:
-        self._onnx_path = Path(onnx_path)
+        """Inizializza mappe giunti, eventuale sessione ONNX e stato di sicurezza.
+
+        Args:
+            onnx_path: Percorso del modello ``k1_walk.onnx``. Se relativo e non
+                trovato nella directory corrente, viene risolto rispetto al file.
+            decimation: Rapporto tra frequenza PD (500 Hz) e frequenza policy RL:
+                con ``decimation=10``, ``_update_policy_target()`` gira a 50 Hz.
+            use_rl: Se ``False`` mantiene solo la postura eretta PD (Passo 1);
+                se ``True`` carica ONNX Runtime e attiva la camminata RL (Passo 2).
+            kd_scale: Fattore moltiplicativo applicato a ``KD`` nel loop PD Python.
+                Usare ``1.0`` nei test standalone, ``0.0`` quando lo smorzamento e'
+                gia' integrato implicitamente in C++ da Gazebo DART (zero ritardo).
+        """
+        # Risoluzione robusta del path ONNX (funziona anche lanciando pytest da altrove)
+        resolved_path = Path(onnx_path)
+        if not resolved_path.is_absolute() and not resolved_path.exists():
+            resolved_path = Path(__file__).resolve().parent / resolved_path
+        self._onnx_path = resolved_path
         self._decimation = decimation
         self._use_rl = use_rl
+        self._kd: np.ndarray = (KD * float(kd_scale)).astype(np.float32)
 
-        # Mappa indici dei giunti: da ordine canonico (22) a ordine policy ONNX (20)
+        # Pre-calcola la mappa indici da CANONICAL_JOINTS (22) a POLICY_JOINTS (20)
+        # e i rispettivi angoli di default per evitare ricerche per nome a 50 Hz.
         self._joint_policy_idx = np.array(
             [CANONICAL_JOINTS.index(name) for name in POLICY_JOINTS], dtype=np.int64
         )
+        self._default_policy_pos: np.ndarray = DEFAULT_JOINT_POS[self._joint_policy_idx]
 
-        # Salva l'indice (8) del gomito destro nella lista dei 22 giunti canonici
-        # per non cercarlo per nome ad ogni ciclo della policy (50 Hz).
-        # Serve per applicare l'offset ufficiale di calibrazione (-0.2) previsto da
-        # Booster Robotics in K1LocomotionPolicyCfg: compensa un piccolo scarto di
-        # addestramento sul gomito destro mantenendo le braccia simmetriche in camminata.
+        # Indice (8) di ``right_elbow_pitch_joint`` dentro CANONICAL_JOINTS,
+        # usato per sottrarre RIGHT_ELBOW_ACTION_OFFSET in _update_policy_target().
         self._right_elbow_pitch_idx = CANONICAL_JOINTS.index("right_elbow_pitch_joint")
 
-        # Nel Passo 1 (use_rl=False) non carichiamo ancora ONNX; si attiverà nel Passo 2
+        # Carica la sessione ONNX Runtime solo se la locomozione RL e' abilitata.
         self._ort_session: ort.InferenceSession | None = None
+        self._ort_in_name: str = ""
+        self._ort_out_name: str = ""
         if self._use_rl:
             self._ort_session = ort.InferenceSession(
                 str(self._onnx_path), providers=["CPUExecutionProvider"]
             )
+            self._ort_in_name = self._ort_session.get_inputs()[0].name
+            self._ort_out_name = self._ort_session.get_outputs()[0].name
 
-        # Inizializza tutti gli attributi di stato e comando
+        # Inizializza tutti i buffer sensoriali, comandi e memoria temporale RL.
         self.reset()
 
     def reset(self) -> None:
-        """Riporta sensori, comandi e target dei giunti allo stato iniziale sicuro."""
+        """Riporta sensori, comandi, target e storia RL allo stato iniziale sicuro."""
+        # Contatore dei passi a 500 Hz (determina quando scatta la decimazione a 50 Hz).
         self._step_count: int = 0
 
-        # Stato attuale dei 22 giunti (finché Gazebo non invia dati, _has_joints resta False)
+        # Stato dei 22 giunti nell'ordine CANONICAL_JOINTS.
+        # ``_has_joints`` resta False finche' Gazebo non invia il primo /joint_states.
         self._q: np.ndarray = DEFAULT_JOINT_POS.copy()
         self._dq: np.ndarray = np.zeros(22, dtype=np.float32)
         self._effort: np.ndarray = np.zeros(22, dtype=np.float32)
         self._has_joints: bool = False
 
-        # Stato IMU tronco: giroscopio fermo [0, 0, 0] e gravità verso il basso [0, 0, -1]
+        # Stato IMU del tronco: giroscopio nullo, gravita' verso -Z e yaw iniziale 0.
         self._gyro: np.ndarray = np.zeros(3, dtype=np.float32)
         self._proj_gravity: np.ndarray = np.array([0.0, 0.0, -1.0], dtype=np.float32)
+        self._yaw: float = 0.0
+        self._has_imu: bool = False
 
-        # Comandi ricevuti dall'alto: robot fermo (vx, vy, wz = 0) e testa dritta (0, 0)
+        # Ultimi comandi ricevuti dal Perceptor: fermo, testa dritta, nessun estop.
         self._cmd_vel: np.ndarray = np.zeros(3, dtype=np.float32)
+        self._cmd_vel_filtered: np.ndarray = np.zeros(3, dtype=np.float32)
+        self._heading_ref: float | None = None
         self._head_target: np.ndarray = np.zeros(2, dtype=np.float32)
         self._emergency_stop: bool = False
 
-        # Posa desiderata per il controllore PD (parte dalla posa eretta di default)
+        # Posa desiderata inviata al controllore PD (parte dalla posa di default).
         self._q_target: np.ndarray = DEFAULT_JOINT_POS.copy()
+
+        # Memoria temporale della policy RL:
+        # - _obs_history: buffer circolare (10, 69) con gli ultimi 10 frame
+        # - _history_initialized: al primo step RL ripete l'osservazione 10 volte
+        # - _last_action: ultima uscita grezza della rete (20 float) re-iniettata in obs
+        # - _filtered_q_target: stato del filtro esponenziale sui 22 giunti
+        self._obs_history: np.ndarray = np.zeros((HISTORY_LEN, OBS_DIM), dtype=np.float32)
+        self._history_initialized: bool = False
+        self._last_action: np.ndarray = np.zeros(len(POLICY_JOINTS), dtype=np.float32)
+        self._filtered_q_target: np.ndarray = DEFAULT_JOINT_POS.copy()
 
     def update_joints(
         self,
@@ -275,7 +438,11 @@ class RobotAgent:
         dq: np.ndarray,
         effort: np.ndarray | None = None,
     ) -> None:
-        """Aggiorna posizioni (rad), velocità (rad/s) e coppie opzionali (Nm) dei 22 giunti."""
+        """Aggiorna posizioni [rad], velocita' [rad/s] e coppie [Nm] dei 22 giunti.
+
+        I vettori in ingresso devono gia' seguire l'ordine ``CANONICAL_JOINTS``.
+        Imposta ``_has_joints = True`` abilitando il calcolo delle coppie in ``step()``.
+        """
         self._q = np.asarray(q, dtype=np.float32)
         self._dq = np.asarray(dq, dtype=np.float32)
         if effort is not None:
@@ -287,11 +454,19 @@ class RobotAgent:
         quat_xyzw: tuple[float, float, float, float] | np.ndarray = (0.0, 0.0, 0.0, 1.0),
         gyro_xyz: tuple[float, float, float] | np.ndarray = (0.0, 0.0, 0.0),
     ) -> None:
-        """Aggiorna orientamento (quaternione xyzw) e giroscopio del tronco."""
+        """Aggiorna orientamento del tronco (quaternione ROS ``xyzw``) e giroscopio.
+
+        Calcola subito ``_proj_gravity`` nel frame del tronco (usata per il
+        rilevamento caduta e la policy RL) e l'angolo ``_yaw`` per l'Heading Hold.
+        """
         qx, qy, qz, qw = quat_xyzw
-        self._proj_gravity = _projected_gravity_from_xyzw(
-            float(qx), float(qy), float(qz), float(qw)
+        fqx, fqy, fqz, fqw = float(qx), float(qy), float(qz), float(qw)
+        self._proj_gravity = _projected_gravity_from_xyzw(fqx, fqy, fqz, fqw)
+        self._yaw = math.atan2(
+            2.0 * (fqw * fqz + fqx * fqy),
+            1.0 - 2.0 * (fqy * fqy + fqz * fqz),
         )
+        self._has_imu = True
         self._gyro = np.asarray(gyro_xyz, dtype=np.float32)
 
     def set_command(
@@ -303,7 +478,16 @@ class RobotAgent:
         head_pitch: float = 0.0,
         emergency_stop: bool = False,
     ) -> None:
-        """Imposta velocità desiderata, angoli testa ed eventuale stop di emergenza."""
+        """Imposta i riferimenti di moto ricevuti dal Middle layer (Perceptor).
+
+        Args:
+            vx: Velocita' lineare desiderata avanti/indietro [m/s].
+            vy: Velocita' lineare desiderata laterale sinistra/destra [m/s].
+            wz: Velocita' angolare di rotazione (imbardata) [rad/s].
+            head_yaw: Angolo desiderato yaw della testa [rad].
+            head_pitch: Angolo desiderato pitch della testa [rad].
+            emergency_stop: Se ``True``, ``step()`` azzera immediatamente le 22 coppie.
+        """
         self._cmd_vel[0] = vx
         self._cmd_vel[1] = vy
         self._cmd_vel[2] = wz
@@ -312,39 +496,158 @@ class RobotAgent:
         self._emergency_stop = emergency_stop
 
     def is_fallen(self, cos_tilt_threshold: float = 0.5) -> bool:
-        """Restituisce True se il tronco è inclinato oltre la soglia (0.5 -> ~60 gradi)."""
-        # Quando il robot è perfettamente dritto, _proj_gravity[2] vale -1.0.
-        # Se si inclina oltre 60° (cos(60°)=0.5), la componente Z sale sopra -0.5.
+        """Restituisce ``True`` se il tronco e' inclinato oltre la soglia di sicurezza.
+
+        Geometricamente ``_proj_gravity[2] = -cos(theta)``, dove ``theta`` e' l'angolo
+        tra l'asse verticale del tronco e la verticale del mondo:
+        - Da dritto (``theta = 0``): ``_proj_gravity[2] = -1.0``.
+        - Oltre 60 gradi (``cos(60) = 0.5``): ``_proj_gravity[2] > -0.5`` -> caduto.
+        """
         return bool(self._proj_gravity[2] > -cos_tilt_threshold)
 
     def _update_policy_target(self) -> None:
-        """Segnaposto per il Passo 2: qui aggiorneremo _q_target con k1_walk.onnx (50 Hz)."""
-        pass
+        """Esegue un passo della policy RL ``k1_walk.onnx`` a 50 Hz per aggiornare ``_q_target``.
+
+        Fasi eseguite:
+        1. Compone il vettore di osservazione corrente (69 float) con i dati IMU,
+           i comandi saturati e lo stato dei 20 giunti nell'ordine ``POLICY_JOINTS``.
+        2. Aggiorna la finestra storica ``(10, 69)`` ripetendo al primo passo o
+           scorrendo di un posto nei passi successivi.
+        3. Esegue la rete ONNX ``(1, 690) -> (20,)`` e salva l'azione grezza in
+           ``_last_action`` prima di applicare scala e offset.
+        4. Proietta le 20 azioni sui 22 giunti canonici, applica l'offset sul gomito
+           destro, scala per ``ACTION_SCALE``, filtra con ``ACTION_FILTER`` e aggiorna
+           solo ``_q_target[2:]`` per non interferire con i 2 giunti della testa.
+        """
+        if self._ort_session is None:
+            return
+
+        # 1. Costruzione osservazione singola (69 float)
+        # Satura i comandi entro l'inviluppo di velocita' visto durante l'addestramento.
+        vx_des = float(np.clip(self._cmd_vel[0], VX_MIN, VX_MAX))
+        vy_des = float(np.clip(self._cmd_vel[1], -VY_MAX, VY_MAX))
+        wz_des = float(np.clip(self._cmd_vel[2], -WZ_MAX, WZ_MAX))
+
+        # Applica una rampa dolce (slew-rate limiting) sui comandi di velocita'
+        # per evitare scalini bruschi alla partenza o nei cambi di direzione.
+        self._cmd_vel_filtered[0] += float(
+            np.clip(vx_des - float(self._cmd_vel_filtered[0]), -MAX_DVX_STEP, MAX_DVX_STEP)
+        )
+        self._cmd_vel_filtered[1] += float(
+            np.clip(vy_des - float(self._cmd_vel_filtered[1]), -MAX_DVY_STEP, MAX_DVY_STEP)
+        )
+        self._cmd_vel_filtered[2] += float(
+            np.clip(wz_des - float(self._cmd_vel_filtered[2]), -MAX_DWZ_STEP, MAX_DWZ_STEP)
+        )
+
+        # Mantenimento rotta (Heading Hold) tramite yaw IMU: se si chiede camminata
+        # dritta (wz == 0) fissa la rotta iniziale e corregge automaticamente la deriva.
+        wants_translation = math.hypot(vx_des, vy_des) > 1e-2
+        wants_turn = abs(wz_des) >= 1e-3 or abs(float(self._cmd_vel_filtered[2])) >= 1e-3
+        if not self._has_imu or wants_turn or not wants_translation:
+            self._heading_ref = self._yaw if self._has_imu else None
+            wz_cmd = float(self._cmd_vel_filtered[2])
+        else:
+            if self._heading_ref is None:
+                self._heading_ref = self._yaw
+            yaw_err = math.atan2(
+                math.sin(self._heading_ref - self._yaw),
+                math.cos(self._heading_ref - self._yaw),
+            )
+            wz_cmd = float(np.clip(HEADING_KP * yaw_err, -HEADING_WZ_MAX, HEADING_WZ_MAX))
+
+        cmd_obs = np.array(
+            [self._cmd_vel_filtered[0], self._cmd_vel_filtered[1], wz_cmd],
+            dtype=np.float32,
+        )
+        # La rete osserva lo scostamento dalla posa di default (non gli angoli assoluti)
+        # e le velocita' articolari scalate di 0.1 nell'ordine POLICY_JOINTS (20 DoF).
+        q_policy = self._q[self._joint_policy_idx] - self._default_policy_pos
+        dq_policy = self._dq[self._joint_policy_idx] * OBS_DOF_VEL_SCALE
+
+        obs = np.concatenate(
+            (
+                self._gyro,  # [0:3]   velocita' angolare tronco (rad/s)
+                self._proj_gravity,  # [3:6]   gravita' proiettata nel frame tronco
+                cmd_obs,  # [6:9]   comando (vx, vy, wz) filtrato + Heading Hold
+                q_policy,  # [9:29]  scostamento posizione 20 giunti policy
+                dq_policy,  # [29:49] velocita' 20 giunti * 0.1
+                self._last_action,  # [49:69] azione grezza precedente (20 float)
+            )
+        ).astype(np.float32, copy=False)
+        np.clip(obs, -CLIP_OBS, CLIP_OBS, out=obs)
+
+        # 2. Aggiornamento finestra storica (10 x 69):
+        #    - primo step (history_init="repeat"): riempie tutti i 10 slot con obs
+        #    - step successivi (FIFO): scarta il frame piu' vecchio e accoda obs
+        if not self._history_initialized:
+            self._obs_history[:] = obs
+            self._history_initialized = True
+        else:
+            self._obs_history[:-1] = self._obs_history[1:]
+            self._obs_history[-1] = obs
+
+        # 3. Inferenza ONNX: (1, 690) -> (1, 20)
+        # ``np.ascontiguousarray`` garantisce memoria lineare C per ONNX Runtime.
+        obs_input = np.ascontiguousarray(self._obs_history.reshape(1, HISTORY_LEN * OBS_DIM))
+        raw_action = self._ort_session.run([self._ort_out_name], {self._ort_in_name: obs_input})[
+            0
+        ].reshape(-1)
+        action = np.clip(raw_action.astype(np.float32), -CLIP_ACTION, CLIP_ACTION)
+        # Salva l'azione grezza *prima* di scala e offset: e' esattamente cio' che
+        # la rete si aspetta al passo successivo nel blocco [49:69] di obs.
+        self._last_action = action.copy()
+
+        # 4. Mappatura sui 22 giunti canonici, offset gomito destro e filtro passa-basso
+        action_canonical = np.zeros(22, dtype=np.float32)
+        action_canonical[self._joint_policy_idx] = action
+        # Sottrae 0.2 *prima* di moltiplicare per ACTION_SCALE (0.25 -> -0.05 rad netti).
+        action_canonical[self._right_elbow_pitch_idx] -= RIGHT_ELBOW_ACTION_OFFSET
+
+        dof_target = DEFAULT_JOINT_POS + action_canonical * ACTION_SCALE
+        # Filtro esponenziale (0.2 * precedente + 0.8 * nuovo) per smussare gli scalini 50 Hz.
+        self._filtered_q_target = (
+            1.0 - ACTION_FILTER
+        ) * self._filtered_q_target + ACTION_FILTER * dof_target
+
+        # Aggiorna solo braccia e gambe (indici 2..21), lasciando 0 e 1 alla testa.
+        self._q_target[2:] = self._filtered_q_target[2:]
 
     def step(self) -> np.ndarray:
-        """Esegue un passo di controllo (500 Hz) e restituisce le 22 coppie [Nm]."""
+        """Esegue un passo di controllo a 500 Hz e restituisce le 22 coppie [Nm].
+
+        Sicurezza: se ``_emergency_stop`` e' attivo, il robot e' caduto oppure non
+        e' ancora arrivato alcun ``/joint_states``, restituisce subito 22 zeri.
+        """
         if self._emergency_stop or self.is_fallen() or not self._has_joints:
             return np.zeros(22, dtype=np.float32)
 
-        # Aggiorna i 2 giunti della testa (indici 0 e 1 in CANONICAL_JOINTS)
+        # I 2 giunti della testa (indici 0 e 1) seguono sempre direttamente il comando.
         self._q_target[0] = self._head_target[0]
         self._q_target[1] = self._head_target[1]
 
-        # Nel Passo 2, se use_rl=True, aggiorna gambe e braccia ogni decimation cicli (50 Hz)
+        # Quando use_rl=True, aggiorna i target di braccia e gambe ogni decimation cicli (50 Hz).
         if self._use_rl and (self._step_count % self._decimation == 0):
             self._update_policy_target()
 
         self._step_count += 1
-        return _pd_torques(self._q_target, self._q, self._dq, KP, KD, EFFORT_LIMIT)
+        # A ogni ciclo (500 Hz) calcola le coppie di inseguimento tramite kernel Numba.
+        return _pd_torques(self._q_target, self._q, self._dq, KP, self._kd, EFFORT_LIMIT)
 
 
+# ==============================================================================
+# 6. Smoke test standalone (eseguibile senza Gazebo ne' ROS 2)
+# ==============================================================================
 if __name__ == "__main__":
+    # Istanzia l'agente in modalita' PD puro (use_rl=False) e verifica la risposta
+    # di richiamo su una singola perturbazione articolare.
     agent = RobotAgent()
     q_test = DEFAULT_JOINT_POS.copy()
-    q_test[13] += 0.1  # pieghiamo il ginocchio sinistro di 0.1 rad
+    q_test[13] += 0.1  # Piega il ginocchio sinistro (indice 13, KP=100) di +0.1 rad
     agent.update_joints(q_test, np.zeros(22, dtype=np.float32))
-    agent.update_imu()
+    agent.update_imu()  # Tronco perfettamente eretto: quaternione (0, 0, 0, 1)
 
+    # Esegue un passo PD: tau[13] = 100 * (0.3 - 0.4) - 2 * 0 = -10.0 Nm
     coppie = agent.step()
     print("Caduto?", agent.is_fallen())
     print("Coppia ginocchio sx (attesa -10.0 Nm):", float(coppie[13]))

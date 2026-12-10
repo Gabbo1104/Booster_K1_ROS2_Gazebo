@@ -140,7 +140,7 @@ Usiamo **GitHub Flow** (semplice e pulito):
 Tutte le fasi dettagliate sono in [`PLAN.md`](./PLAN.md) e tracciate in [`PROGRES.md`](./PROGRES.md):
 - ~~**Fase 2**: Fix `architecture.md`, creazione messaggi `booster_k1_interfaces` e `booster_k1_description`~~ *(Completata — spiegata nei minimi dettagli nella Sezione 5 qui sotto)*.
 - ~~**Fase 3**: Pacchetto `booster_k1_sim` (mondo `k1_arena.sdf`, bridge C++, FastDDS SHM, `bringup.launch.py`)~~ *(Completata — spiegata nei minimi dettagli nella Sezione 6 qui sotto)*.
-- **Fase 4**: Layer `SIM_ROB` ([`robot_agent.py`](../robot_agent.py) + [`sim_rob.py`](../sim_rob.py)): **Passo 1 completato** (postura eretta PD a 500 Hz + test `pytest`, spiegato nella Sezione 7); resta il **Passo 2** (camminata con `k1_walk.onnx`).
+- **Fase 4**: Layer `SIM_ROB` ([`robot_agent.py`](../robot_agent.py) + [`sim_rob.py`](../sim_rob.py)): **Passo 1 completato** (postura eretta PD a 500 Hz); **Passo 2 implementato nel codice** (pipeline ONNX `k1_walk.onnx` @ 50 Hz + CLI + test `pytest`), ma **la camminata in Gazebo è ancora da sistemare** (spiegato nella Sezione 7).
 - **Fase 5**: `Middle layer` (`Perceptor`: OpenCV RGB-D, `state_estimator`, `perceptor_node`).
 - **Fase 6**: `Controller` (`Brain` con `py_trees`, Dashboard Web FastAPI/WebSocket `UserInterface` + script esempio).
 - **Fase 7**: Build completo `colcon`, test `pytest` e verifica end-to-end in Gazebo Sim 10.
@@ -197,8 +197,8 @@ Nella **Fase 2** abbiamo costruito tutte le fondamenta ROS 2 su cui poggeranno i
      - Tutte le 24 mesh `.STL` sono mantenute nei `<visual>` per l'estetica, ma **nessuna `<collision>` usa più mesh triangolari**.
      - In particolare, le suole dei piedi (`left_ankle_roll_link` e `right_ankle_roll_link`) usano un `<box size="0.18 0.07 0.036"/>` centrato in `xyz="0.026 0 -0.02"` (conversione esatta in full-extents del box ufficiale in [`K1_22dof.xml`](../src/booster_k1_description/mjcf/K1_22dof.xml), dove MuJoCo usa half-extents `0.09 0.035 0.018`), con attrito e rigidezza di contatto `<mu1>1.0</mu1>`, `<mu2>1.0</mu2>`, `<kp>1000000.0</kp>`, `<kd>100.0</kd>`. Testa e avambracci usano sfere/cilindri leggeri.
      - *Perché*: far collidere mesh `.STL` contro il pavimento a 500 Hz con DART su CPU laptop farebbe crollare il Real-Time Factor e introdurrebbe micro-rimbalzi ai piedi; con i box piatti il contatto piede-terreno è veloce, stabile e deterministico.
-  3. **Smorzamento giunti (`<dynamics damping="0.05" friction="0.01"/>`)**:
-     - Aggiunto a tutti i 22 giunti `revolute` per evitare oscillazioni numeriche ad alta frequenza nel risolutore DART quando le coppie sono basse.
+  3. **Smorzamento giunti (`<dynamics damping="..." friction="0.01"/>`)**:
+     - Impostato sui 22 giunti `revolute` con i valori fisici `KD` (`1.0` sulla testa, `2.0` su braccia/anche/ginocchia, `1.5` sulle caviglie) così il solver DART di Gazebo integra lo smorzamento viscoso **implicitamente in C++ a ritardo zero**, evitando oscillazioni numeriche ad alta frequenza sui link leggeri (gomiti, caviglie, testa).
   4. **`gz_ros2_control` in modalità `effort` a 500 Hz + posa iniziale `default_joint_pos`**:
      - [`config/ros2_controllers.yaml`](../src/booster_k1_description/config/ros2_controllers.yaml) imposta `controller_manager` a `update_rate: 500` con `joint_state_broadcaster` e `joint_effort_controller` (`forward_command_controller/ForwardCommandController` con `interface_name: effort`) sui 22 giunti nell'ordine canonico di `BoosterRobotics/booster_deploy`.
      - *Perché `effort` e non `position`*: sia la policy RL ufficiale `k1_walk.onnx` sia il controller Pinocchio calcolano le coppie ai motori tramite legge PD $\boldsymbol{\tau} = \text{clip}(\mathbf{K}_p(\mathbf{q}_d - \mathbf{q}) - \mathbf{K}_d\dot{\mathbf{q}}, \pm\boldsymbol{\tau}_{\max})$ a 500 Hz, replicando fedelmente la fisica degli attuatori reali.
@@ -269,24 +269,32 @@ ros2 launch booster_k1_sim bringup.launch.py headless:=true
 
 ---
 
-## 7. Spiegazione Dettagliata della Fase 4 — Passo 1 (`wiki/`, `robot_agent.py` & `sim_rob.py`)
+## 7. Spiegazione Dettagliata della Fase 4 — Passi 1 e 2 (`wiki/`, `robot_agent.py` & `sim_rob.py`)
 
-Per procedere in modo graduale e leggibile, tutta la documentazione di progetto è stata organizzata dentro `wiki/` (vedi [`GUIDA_ARCHITETTURA_E_NODI.md`](./GUIDA_ARCHITETTURA_E_NODI.md) e [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md)), ed è stato completato il **Passo 1** (tenere il Booster K1 in piedi in equilibrio a 500 Hz su Gazebo):
+Per procedere in modo graduale e leggibile, tutta la documentazione di progetto è stata organizzata dentro `wiki/` (vedi [`GUIDA_ARCHITETTURA_E_NODI.md`](./GUIDA_ARCHITETTURA_E_NODI.md) e [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md)): è stato completato il **Passo 1** (tenere il Booster K1 in piedi in equilibrio a 500 Hz su Gazebo) ed è stata implementata l'architettura del **Passo 2** (camminata RL con `k1_walk.onnx` a 50 Hz):
 
 ### 7.1 Separazione calcolo puro (`robot_agent.py`) vs nodo ROS 2 (`sim_rob.py`)
-1. [`robot_agent.py`](../robot_agent.py) (**puro Python, senza import ROS 2**):
-   - Contiene l'ordine canonico `CANONICAL_JOINTS` (22 giunti), `POLICY_JOINTS` (20 giunti), `DEFAULT_JOINT_POS`, i guadagni `KP`, `KD`, `EFFORT_LIMIT` e le funzioni compilate `@numba.njit` (`_pd_torques`, `_projected_gravity_from_xyzw`).
-   - La classe `RobotAgent` espone `reset()`, `update_joints()`, `update_imu()`, `set_command()`, `is_fallen()`, `step()` (e il segnaposto `_update_policy_target()` per il Passo 2 con `k1_walk.onnx`). In caso di caduta (`cos_tilt_threshold=0.5`), `emergency_stop` o assenza di giunti, `step()` restituisce 22 coppie nulle.
+1. [`robot_agent.py`](../robot_agent.py) (**puro Python, senza import ROS 2, commentato nel dettaglio**):
+   - Contiene l'ordine canonico `CANONICAL_JOINTS` (22 giunti), `POLICY_JOINTS` (20 giunti), `DEFAULT_JOINT_POS`, i guadagni `KP`, `KD`, `EFFORT_LIMIT`, i parametri `K1LocomotionPolicyCfg` / `VelocityCommandCfg` e le funzioni compilate `@numba.njit` (`_pd_torques`, `_projected_gravity_from_xyzw`).
+   - La classe `RobotAgent` espone `reset()`, `update_joints()`, `update_imu()` (con calcolo di `_proj_gravity` e `_yaw`), `set_command()`, `is_fallen()`, `step()`, il parametro `kd_scale` e l'inferenza RL `_update_policy_target()` a 50 Hz (`10 x 69 = 690` osservazioni, offset gomito destro `-0.2`, filtro `0.8`, rampa *slew-rate* e *Heading Hold* su yaw IMU). In caso di caduta (`cos_tilt_threshold=0.5`), `emergency_stop` o assenza di giunti, `step()` restituisce 22 coppie nulle.
 2. [`sim_rob.py`](../sim_rob.py) (**nodo ROS 2 `SimRobNode`**, `namespace="robot"`):
-   - Sottoscrive `/joint_states` (`_on_joint_states` @ 500 Hz, con riordino automatico opzionale dei giunti se i nomi differiscono da `CANONICAL_JOINTS`), `/imu/data` (`_on_imu`), `"odom"` $\to$ `/robot/odom` (`_on_odom`) e `"actuation_middle"` $\to$ `/robot/actuation_middle` (`_on_actuation_middle`).
-   - Calcola le 22 coppie tramite `RobotAgent.step()` e le pubblica su `/joint_effort_controller/commands`, inoltra `RobotSensors` su `"sensors"` $\to$ `/robot/sensors` a 100 Hz (`_publish_sensors`), e azzera i motori in chiusura tramite `send_zero_torques()`.
+   - Sottoscrive `/joint_states` (`_on_joint_states` @ 500 Hz, QoS `depth=1`, con riordino automatico opzionale dei giunti se i nomi differiscono da `CANONICAL_JOINTS`), `/imu/data` (`_on_imu`, `depth=1`), `"odom"` $\to$ `/robot/odom` (`_on_odom`) e `"actuation_middle"` $\to$ `/robot/actuation_middle` (`_on_actuation_middle`).
+   - Istanzia `RobotAgent(use_rl=use_rl, kd_scale=0.0)` (`use_rl=True` di default), calcola le 22 coppie tramite `RobotAgent.step()` e le pubblica su `/joint_effort_controller/commands` (`depth=1`), inoltra `RobotSensors` su `"sensors"` $\to$ `/robot/sensors` a 100 Hz (`_publish_sensors`) e azzera i motori in chiusura tramite `send_zero_torques()`. Supporta opzioni CLI (`--no-rl`, `--vx`, `--vy`, `--wz`, `--head-yaw`, `--head-pitch`, `--namespace`).
 
-### 7.2 Test aggiunti e come lanciare controllore + Gazebo (2 terminali)
-- **Suite test**: aggiunti [`tests/test_robot_agent.py`](../tests/test_robot_agent.py) (5 unit test sul controllo PD e sulla sicurezza) e [`tests/test_sim_rob.py`](../tests/test_sim_rob.py) (integrazione ROS 2 su riordino giunti, `emergency_stop` e `RobotSensors`): **`11 passed`** con ROS 2 attivo (`10 passed, 1 skipped` senza ROS 2).
+### 7.2 Test aggiunti, stato della camminata e come lanciare controllore + Gazebo
+- **Suite test**: [`tests/test_robot_agent.py`](../tests/test_robot_agent.py) (7 unit test su PD, sicurezza, inferenza ONNX e *Heading Hold*) e [`tests/test_sim_rob.py`](../tests/test_sim_rob.py) (2 test di integrazione ROS 2 su riordino giunti, `emergency_stop`, `RobotSensors` e namespace custom): **`15 passed`** con ROS 2 attivo (**`13 passed, 1 skipped`** senza ROS 2).
+
+> [!WARNING]
+> **Stato attuale del Passo 2 — Camminata RL in Gazebo da sistemare**:  
+> La pipeline software `k1_walk.onnx` + PD 500 Hz è collegata e verificata dai test unitari, ma **la camminata nel simulatore Gazebo (DART) è ancora da sistemare**: con comando di avanzamento (`python sim_rob.py --vx 0.4`), dopo la fase iniziale il robot tende a correre accelerando progressivamente fino a cadere per terra. La postura eretta statica (`--no-rl`) è invece stabile.
+
 - **Prova su Gazebo** (avvia prima il **Terminale 1**, poi il **Terminale 2**, entrambi dopo aver eseguito `source /opt/ros/lyrical/setup.bash`, `source .venv/bin/activate`, `source install/setup.bash`, `export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`):
   ```bash
-  # Terminale 1: controllore a 500 Hz
-  python sim_rob.py
+  # Terminale 1: postura eretta stabile (Passo 1)
+  python sim_rob.py --no-rl
+
+  # Oppure test camminata RL (Passo 2 — ancora da tarare in Gazebo)
+  python sim_rob.py --vx 0.4
 
   # Terminale 2: simulatore Gazebo Sim 10
   ros2 launch booster_k1_sim bringup.launch.py

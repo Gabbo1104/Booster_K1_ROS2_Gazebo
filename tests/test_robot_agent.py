@@ -93,3 +93,40 @@ def test_is_fallen_and_emergency_stop() -> None:
     assert np.all(agent.step() == 0.0)
     agent.update_joints(q_bent, np.zeros(22, dtype=np.float32))
     assert np.isclose(agent.step()[13], -10.0, atol=1e-4)
+
+
+def test_rl_policy_inference_and_decimation() -> None:
+    """Verifica inferenza k1_walk.onnx, saturazione coppie e rispetto comandi testa."""
+    agent = RobotAgent(use_rl=True)
+    agent.update_joints(DEFAULT_JOINT_POS.copy(), np.zeros(22, dtype=np.float32))
+    agent.update_imu((0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 0.0))
+    agent.set_command(vx=0.4, head_yaw=0.2)
+
+    for _ in range(20):
+        tau = agent.step()
+
+    assert tau.shape == (22,)
+    assert np.all(np.isfinite(tau))
+    assert np.all(np.abs(tau) <= EFFORT_LIMIT + 1e-6)
+    assert np.any(tau[2:] != 0.0)
+    assert np.isclose(tau[0], 0.8, atol=1e-4)
+
+
+def test_heading_hold_corrects_yaw_drift() -> None:
+    """Con wz=0 e deriva a sinistra (yaw > 0), Heading Hold sterza a destra (wz < 0)."""
+    agent = RobotAgent(use_rl=True)
+    agent.update_joints(DEFAULT_JOINT_POS.copy(), np.zeros(22, dtype=np.float32))
+    # Rotta iniziale yaw = 0 rad
+    agent.update_imu((0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 0.0))
+    agent.set_command(vx=0.4, wz=0.0)
+    agent.step()
+
+    # Simula deviazione a sinistra di ~11.5 gradi (yaw = +0.2 rad -> sin(0.1), cos(0.1))
+    half_yaw = 0.1
+    agent.update_imu((0.0, 0.0, float(np.sin(half_yaw)), float(np.cos(half_yaw))), (0.0, 0.0, 0.0))
+    for _ in range(agent._decimation):
+        agent.step()
+
+    # Slot 8 dell'ultimo frame di osservazione contiene wz_cmd
+    wz_obs = float(agent._obs_history[-1, 8])
+    assert wz_obs < -0.2
