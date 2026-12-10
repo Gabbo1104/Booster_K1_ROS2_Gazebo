@@ -8,8 +8,8 @@
 
 | Simbolo | Significato | Moduli attuali |
 | :---: | :--- | :--- |
-| ✅ | **Completato e testato** | `Gazebo Sim 10`, [`robot_agent.py`](../robot_agent.py) *(Passo 1)*, [`sim_rob.py`](../sim_rob.py) *(Passo 1)* |
-| 🟡 | **Prossimo passo** | `_update_policy_target()` *(Passo 2 — camminata ONNX)* |
+| ✅ | **Completato e testato** | `Gazebo Sim 10`, [`robot_agent.py`](../robot_agent.py) *(Passo 1 + pipeline ONNX)*, [`sim_rob.py`](../sim_rob.py) *(Passo 1 + CLI RL)* |
+| 🟡 | **Implementato — camminata da sistemare** | `_update_policy_target()` / dinamica locomozione RL in Gazebo *(il robot corre e poi cade)* |
 | ⏳ | **Da convertire / implementare nei prossimi passi** | [`perceptor.py`](../perceptor.py) *(Passo 3)*, [`brain.py`](../brain.py) *(Passo 4)* |
 
 ---
@@ -62,7 +62,7 @@ flowchart TB
         ra_uimu["update_imu(quat_xyzw, gyro_xyz) -> None"]
         ra_setcmd["set_command(vx, vy, wz, head, estop) -> None"]
         ra_fallen["is_fallen() -> bool"]
-        ra_policy["_update_policy_target() (🟡 Passo 2 ONNX)"]
+        ra_policy["_update_policy_target() (🟡 ONNX attivo — camminata da sistemare)"]
         ra_step["step() -> ndarray[22]"]
         ra_pd["_pd_torques(...) @numba.njit"]
         ra_uimu --> ra_fallen
@@ -144,35 +144,35 @@ sequenceDiagram
 
 ## 3. Dettaglio Metodi per ogni File
 
-### Tabella 1 — [`robot_agent.py`](../robot_agent.py) (`RobotAgent` + funzioni `@numba.njit`) — Stato: ✅ Passo 1 completato ([`tests/test_robot_agent.py`](../tests/test_robot_agent.py))
+### Tabella 1 — [`robot_agent.py`](../robot_agent.py) (`RobotAgent` + funzioni `@numba.njit`) — Stato: ✅ Passo 1 · 🟡 Passo 2 implementato (camminata da sistemare) ([`tests/test_robot_agent.py`](../tests/test_robot_agent.py))
 
 | Simbolo / Metodo | Firma e default | Ritorna | Chi lo chiama | Cosa fa |
 | :--- | :--- | :--- | :--- | :--- |
 | `_pd_torques` | `(q_target, q, dq, kp, kd, limit)` | `ndarray[22]` | `RobotAgent.step()` | Legge PD compilata LLVM (`@numba.njit`) con saturazione `±limit`. |
 | `_projected_gravity_from_xyzw` | `(qx, qy, qz, qw)` | `ndarray[3]` | `RobotAgent.update_imu()` | Ruota `[0, 0, -1]` nel frame tronco dal quaternione ROS `xyzw`. |
-| `__init__` | `(onnx_path=".../k1_walk.onnx", decimation=10, use_rl=False)` | `None` | `SimRobNode.__init__()` | Prepara mappe indici giunti, eventuale sessione ONNX, chiama `reset()`. |
-| `reset` | `()` | `None` | `__init__()`, test, `SimRobNode` | Azzera contatori/comandi e imposta `_q_target = DEFAULT_JOINT_POS.copy()`. |
+| `__init__` | `(onnx_path=".../k1_walk.onnx", decimation=10, use_rl=False, kd_scale=1.0)` | `None` | `SimRobNode.__init__()` | Prepara mappe indici giunti, sessione ONNX, `_kd` e chiama `reset()`. |
+| `reset` | `()` | `None` | `__init__()`, test, `SimRobNode` | Azzera contatori/comandi, buffer RL (`_obs_history`, `_last_action`), *slew-rate*, *Heading Hold* e `_q_target`. |
 | `update_joints` | `(q, dq, effort=None)` | `None` | `SimRobNode._on_joint_states()` | Salva stato dei 22 giunti in `float32` e imposta `_has_joints = True`. |
-| `update_imu` | `(quat_xyzw=(0,0,0,1), gyro_xyz=(0,0,0))` | `None` | `SimRobNode._on_imu()` | Salva giroscopio e aggiorna `_proj_gravity`. |
+| `update_imu` | `(quat_xyzw=(0,0,0,1), gyro_xyz=(0,0,0))` | `None` | `SimRobNode._on_imu()` | Salva giroscopio e aggiorna `_proj_gravity` e `_yaw` (per *Heading Hold*). |
 | `set_command` | `(vx=0.0, vy=0.0, wz=0.0, head_yaw=0.0, head_pitch=0.0, emergency_stop=False)` | `None` | `SimRobNode._on_actuation_middle()` | Imposta velocità desiderate, angoli testa e flag `emergency_stop`. |
 | `is_fallen` | `(cos_tilt_threshold=0.5)` | `bool` | `step()`, `SimRobNode._publish_sensors()` | Controlla se l'inclinazione supera ~60° (`_proj_gravity[2] > -0.5`). |
-| `_update_policy_target` *(🟡 Passo 2)* | `()` | `None` | `step()` (ogni `decimation` cicli) | Segnaposto per inferenza `k1_walk.onnx` @ 50 Hz nel Passo 2. |
+| `_update_policy_target` *(🟡 da sistemare in Gazebo)* | `()` | `None` | `step()` (ogni `decimation` cicli) | Esegue `k1_walk.onnx` (`10 x 69`) a 50 Hz con *slew-rate* e *Heading Hold*; camminata in Gazebo da tarare (il robot corre e poi cade). |
 | `step` | `()` | `ndarray[22]` | `SimRobNode._on_joint_states()` | Restituisce 22 zeri se fermo/caduto/senza giunti; altrimenti coppie PD. |
 
 ---
 
-### Tabella 2 — [`sim_rob.py`](../sim_rob.py) (`SimRobNode`) — Stato: ✅ Passo 1 completato ([`tests/test_sim_rob.py`](../tests/test_sim_rob.py))
+### Tabella 2 — [`sim_rob.py`](../sim_rob.py) (`SimRobNode`) — Stato: ✅ Passo 1 + CLI RL Passo 2 ([`tests/test_sim_rob.py`](../tests/test_sim_rob.py))
 
 | Funzione / Metodo | Topic in ingresso | Metodi `RobotAgent` chiamati | Topic in uscita | Frequenza / Trigger |
 | :--- | :--- | :--- | :--- | :--- |
-| `__init__(use_rl=False, namespace="robot")` | — | `RobotAgent(use_rl=use_rl)` | Registra publisher e subscriber | All'avvio |
+| `__init__(use_rl=True, namespace="robot", init_cmd=None)` | — | `RobotAgent(use_rl=use_rl, kd_scale=0.0)` | Registra publisher e subscriber (`depth=1` a 500 Hz) | All'avvio |
 | `_on_imu(msg: Imu)` | `/imu/data` | `update_imu(...)` | — | 500 Hz (da Gazebo) |
 | `_on_odom(msg: Odometry)` | `/robot/odom` *(relativo `"odom"`)* | — *(salva `_last_odom`)* | — | 200 Hz (da Gazebo) |
 | `_on_actuation_middle(msg: ActuationMiddle)` | `/robot/actuation_middle` *(relativo `"actuation_middle"`)* | `set_command(...)` | — | ~50 Hz (da `Perceptor`) |
-| `_on_joint_states(msg: JointState)` | `/joint_states` | `update_joints(...)`, `step()` | `/joint_effort_controller/commands` | 500 Hz (da Gazebo) |
+| `_on_joint_states(msg: JointState)` | `/joint_states` | `update_joints(...)`, `set_command(...)` (dopo 1 s se `init_cmd`), `step()` | `/joint_effort_controller/commands` | 500 Hz (da Gazebo) |
 | `_publish_sensors()` | — | `is_fallen()` | `/robot/sensors` *(relativo `"sensors"`)* | 100 Hz (timer ROS 2) |
 | `send_zero_torques()` | — | — | `/joint_effort_controller/commands` (22 zeri) | Su spegnimento (`Ctrl+C`) |
-| `main()` | — | — | Chiama `send_zero_torques()` in `finally` | Entrypoint script |
+| `main()` | — | Parsing CLI (`--no-rl`, `--vx`, `--vy`, `--wz`, `--head-*`, `--namespace`) | Chiama `send_zero_torques()` in `finally` | Entrypoint script |
 
 ---
 

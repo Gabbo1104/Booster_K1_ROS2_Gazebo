@@ -23,8 +23,8 @@ Questa guida riassume in modo pratico tutto quello che è già pronto nei pacche
 > Per i grafici completi di tutti i metodi e topic aggiornati passo dopo passo vedi [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md).
 
 - [`pyproject.toml`](../pyproject.toml) e [`.vscode/settings.json`](../.vscode/settings.json): configurazioni per far riconoscere `.venv`, `tests/` e i pacchetti ROS 2 a VS Code / Pylance.
-- [`robot_agent.py`](../robot_agent.py): ✅ **Passo 1 completato** (`RobotAgent` in puro Python con controllo PD `@numba.njit`, `reset`, `update_joints`, `update_imu`, `set_command`, `is_fallen`, `step`, segnaposto `_update_policy_target`), verificato in [`tests/test_robot_agent.py`](../tests/test_robot_agent.py).
-- [`sim_rob.py`](../sim_rob.py): ✅ **Passo 1 completato** (`SimRobNode` ROS 2 a 500 Hz con `namespace="robot"` collegato a `/joint_states`, `/imu/data`, `/robot/odom`, `/robot/actuation_middle`, `/joint_effort_controller/commands` e `/robot/sensors`), verificato in [`tests/test_sim_rob.py`](../tests/test_sim_rob.py).
+- [`robot_agent.py`](../robot_agent.py): ✅ **Passo 1 completato** · 🟡 **Passo 2 implementato (camminata da sistemare)** (`RobotAgent` con controllo PD `@numba.njit`, inferenza `k1_walk.onnx` @ 50 Hz, *slew-rate* velocità, *Heading Hold* IMU e commenti dettagliati), verificato in [`tests/test_robot_agent.py`](../tests/test_robot_agent.py).
+- [`sim_rob.py`](../sim_rob.py): ✅ **Passo 1 completato + CLI RL Passo 2** (`SimRobNode` ROS 2 a 500 Hz con `namespace="robot"`, `use_rl=True` di default, flag `--no-rl`/`--vx`/`--vy`/`--wz`, QoS `depth=1` e `kd_scale=0.0`), verificato in [`tests/test_sim_rob.py`](../tests/test_sim_rob.py).
 - [`perceptor.py`](../perceptor.py) e [`brain.py`](../brain.py): ⏳ **Da convertire da CoppeliaSim/MQTT a ROS 2 nei Passi 3 e 4**.
 
 ---
@@ -93,20 +93,21 @@ self.pub.publish(msg)
 
 Separare `robot_agent.py` da `sim_rob.py` mantiene il calcolo matematico isolato da ROS 2 e facile da testare:
 
-### 1) [`robot_agent.py`](../robot_agent.py) — Il "corpo" matematico (SENZA ROS 2 — ✅ Passo 1 completato)
+### 1) [`robot_agent.py`](../robot_agent.py) — Il "corpo" matematico (SENZA ROS 2 — ✅ Passo 1 · 🟡 Passo 2 implementato)
 - **Cosa fa già oggi**:
-  - **Nessun import ROS 2 qui dentro**: solo calcolo puro (`numpy`, `numba`, `onnxruntime`, `pathlib.Path`), testabile in isolamento ([`tests/test_robot_agent.py`](../tests/test_robot_agent.py)).
+  - **Nessun import ROS 2 qui dentro**: solo calcolo puro (`math`, `numpy`, `numba`, `onnxruntime`, `pathlib.Path`), ampiamente commentato e testabile in isolamento ([`tests/test_robot_agent.py`](../tests/test_robot_agent.py)).
   - Espone `reset()`, `update_joints(q, dq, effort=None)`, `update_imu(quat_xyzw, gyro_xyz)`, `set_command(vx, vy, wz, head_yaw, head_pitch, emergency_stop)`, `is_fallen()`, `step()` e un `main` di prova.
-  - **Passo 1 (completato)**: usa `_pd_torques(self._q_target, self._q, self._dq, KP, KD, EFFORT_LIMIT)` per restituire le 22 coppie che tengono il robot dritto in piedi (e azzera le coppie in caso di caduta o `emergency_stop`).
-  - **Passo 2 (prossimo)**: implementerà `_update_policy_target()` usando [`k1_walk.onnx`](../src/booster_k1_control/models/k1_walk.onnx) con `onnxruntime` ogni `decimation = 10` cicli (50 Hz su un loop a 500 Hz) per far camminare il robot.
-- **Librerie importate**: `numpy as np`, `numba`, `onnxruntime as ort`, `pathlib.Path`.
+  - **Passo 1 (completato)**: usa `_pd_torques(self._q_target, self._q, self._dq, KP, self._kd, EFFORT_LIMIT)` per restituire le 22 coppie che tengono il robot dritto in piedi (e azzera le coppie in caso di caduta o `emergency_stop`).
+  - **Passo 2 (implementato nel codice, camminata in Gazebo da sistemare)**: `_update_policy_target()` esegue [`k1_walk.onnx`](../src/booster_k1_control/models/k1_walk.onnx) con `onnxruntime` ogni `decimation = 10` cicli (50 Hz su un loop a 500 Hz) su finestra `10 x 69 = 690`, con rampa dolce *slew-rate* e *Heading Hold* su yaw IMU; in Gazebo Sim 10 la dinamica di camminata è ancora da tarare perché con `--vx 0.4` il robot tende a correre e poi cade a terra.
+- **Librerie importate**: `math`, `numpy as np`, `numba`, `onnxruntime as ort`, `pathlib.Path`.
 
-### 2) [`sim_rob.py`](../sim_rob.py) — Il nodo ROS 2 di basso livello (`SIM_ROB` — ✅ Passo 1 completato)
-- **Cosa è stato implementato**: via `Simulator` e `paho.mqtt`, al loro posto la classe `SimRobNode(Node)` con `self._agent = RobotAgent(use_rl=use_rl)`, testata in [`tests/test_sim_rob.py`](../tests/test_sim_rob.py).
+### 2) [`sim_rob.py`](../sim_rob.py) — Il nodo ROS 2 di basso livello (`SIM_ROB` — ✅ Passo 1 + CLI RL Passo 2)
+- **Cosa è stato implementato**: via `Simulator` e `paho.mqtt`, al loro posto la classe `SimRobNode(Node)` con `self._agent = RobotAgent(use_rl=use_rl, kd_scale=0.0)`, testata in [`tests/test_sim_rob.py`](../tests/test_sim_rob.py).
 - **Metodi implementati**:
-  - Sottoscrive `/joint_states` (`_on_joint_states`), `/imu/data` (`_on_imu`), `"odom"` $\to$ `/robot/odom` (`_on_odom`) e `"actuation_middle"` $\to$ `/robot/actuation_middle` (`_on_actuation_middle`).
-  - In `_on_joint_states` (500 Hz) riordina all'occorrenza i 22 giunti, chiama `self._agent.update_joints(...)` + `self._agent.step()` e pubblica le 22 coppie su `/joint_effort_controller/commands`.
+  - Sottoscrive `/joint_states` (`_on_joint_states`, QoS `depth=1`), `/imu/data` (`_on_imu`, `depth=1`), `"odom"` $\to$ `/robot/odom` (`_on_odom`) e `"actuation_middle"` $\to$ `/robot/actuation_middle` (`_on_actuation_middle`).
+  - In `_on_joint_states` (500 Hz) riordina all'occorrenza i 22 giunti, applica un eventuale `init_cmd` da CLI dopo 1 s di assestamento allo spawn, chiama `self._agent.update_joints(...)` + `self._agent.step()` e pubblica le 22 coppie su `/joint_effort_controller/commands` (`depth=1`).
   - Con un timer a 100 Hz (`_publish_sensors`) impacchetta giunti, IMU, odometria, `is_fallen()` e `loop_rate_hz` in `RobotSensors` su `"sensors"` $\to$ `/robot/sensors`, mentre `send_zero_torques()` azzera i motori su `Ctrl+C`.
+  - Supporta avvio da CLI con `--no-rl` (solo postura eretta PD), `--vx`, `--vy`, `--wz`, `--head-yaw`, `--head-pitch`, `--namespace`.
 - **Librerie importate**:
   ```python
   import rclpy
@@ -157,7 +158,7 @@ Separare `robot_agent.py` da `sim_rob.py` mantiene il calcolo matematico isolato
 
 Per procedere in modo graduale e verificare ogni pezzo su Gazebo prima di passare al successivo:
 
-1. ✅ **Passo 1 (Stare in piedi — Completato)**: implementati [`robot_agent.py`](../robot_agent.py) (`RobotAgent` PD @ 500 Hz) e [`sim_rob.py`](../sim_rob.py) (`SimRobNode` ROS 2), verificati con `pytest -v` (`11 passed`) e pronti per l'avvio con Gazebo.
-2. 🟡 **Passo 2 (Camminare — Prossimo passo)**: aggiungere in [`robot_agent.py`](../robot_agent.py) l'inferenza di [`k1_walk.onnx`](../src/booster_k1_control/models/k1_walk.onnx) dentro `_update_policy_target()` e verificare la camminata su Gazebo.
+1. ✅ **Passo 1 (Stare in piedi — Completato)**: implementati [`robot_agent.py`](../robot_agent.py) (`RobotAgent` PD @ 500 Hz) e [`sim_rob.py`](../sim_rob.py) (`SimRobNode` ROS 2), verificati con `pytest -v` e pronti per l'avvio con Gazebo (`python sim_rob.py --no-rl`).
+2. 🟡 **Passo 2 (Camminare — Implementato nel codice, camminata in Gazebo da sistemare)**: implementata in [`robot_agent.py`](../robot_agent.py) l'inferenza di [`k1_walk.onnx`](../src/booster_k1_control/models/k1_walk.onnx) dentro `_update_policy_target()` con rampa velocità, *Heading Hold* e smorzamento implicito URDF/DART (`15 passed` con `pytest -v`); resta da sistemare la stabilità della camminata su Gazebo perché avanzando (`--vx 0.4`) il robot accelera/corre e poi cade a terra.
 3. ⏳ **Passo 3 (`perceptor.py`)**: convertire [`perceptor.py`](../perceptor.py) a ROS 2 con la lettura delle 3 distanze dalla depth camera e il filtro sulle velocità.
 4. ⏳ **Passo 4 (`brain.py`)**: convertire [`brain.py`](../brain.py) (`sense -> plan -> act`) a ROS 2 per far muovere il robot nell'arena evitando gli ostacoli (ed eventualmente inseguire la palla rossa).

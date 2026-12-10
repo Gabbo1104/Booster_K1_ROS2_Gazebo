@@ -5,6 +5,7 @@ Vedi: wiki/architecture.md e wiki/MAPPA_METODI_E_TOPIC.md
 
 from __future__ import annotations
 
+import argparse
 import time
 
 import numpy as np
@@ -21,10 +22,21 @@ from robot_agent import CANONICAL_JOINTS, DEFAULT_JOINT_POS, RobotAgent
 class SimRobNode(Node):
     """Nodo ROS 2 di basso livello: legge Gazebo a 500 Hz e invia le coppie motori."""
 
-    def __init__(self, use_rl: bool = False, namespace: str = "robot") -> None:
+    def __init__(
+        self,
+        use_rl: bool = True,
+        namespace: str = "robot",
+        init_cmd: tuple[float, float, float, float, float] | None = None,
+    ) -> None:
         super().__init__("sim_rob_node", namespace=namespace)
         self._use_rl = use_rl
-        self._agent = RobotAgent(use_rl=use_rl)
+        # kd_scale=0.0: lo smorzamento viscoso KD e' gia' integrato implicitamente in C++
+        # dal solver DART di Gazebo tramite <dynamics damping="..."/> (zero ritardo ROS 2).
+        self._agent = RobotAgent(use_rl=use_rl, kd_scale=0.0)
+        self._init_cmd = init_cmd
+        self._init_cmd_applied: bool = False
+        self._received_middle_cmd: bool = False
+        self._total_joint_steps: int = 0
 
         # Stato locale salvato per comporre il messaggio RobotSensors verso Perceptor
         self._has_joints: bool = False
@@ -40,15 +52,15 @@ class SimRobNode(Node):
         self._last_rate_time: float = time.monotonic()
         self._loop_rate_hz: float = 0.0
 
-        # Publisher verso i motori di Gazebo (500 Hz) e verso Perceptor (100 Hz)
+        # Publisher verso i motori di Gazebo (500 Hz, depth=1 per latenza minima) e Perceptor
         self._effort_pub = self.create_publisher(
-            Float64MultiArray, "/joint_effort_controller/commands", 10
+            Float64MultiArray, "/joint_effort_controller/commands", 1
         )
         self._sensors_pub = self.create_publisher(RobotSensors, "sensors", 10)
 
-        # Subscriber da Gazebo e dal Perceptor
-        self.create_subscription(JointState, "/joint_states", self._on_joint_states, 10)
-        self.create_subscription(Imu, "/imu/data", self._on_imu, 10)
+        # Subscriber da Gazebo (depth=1 a 500 Hz per evitare code vecchie con GUI) e Perceptor
+        self.create_subscription(JointState, "/joint_states", self._on_joint_states, 1)
+        self.create_subscription(Imu, "/imu/data", self._on_imu, 1)
         self.create_subscription(Odometry, "odom", self._on_odom, 10)
         self.create_subscription(ActuationMiddle, "actuation_middle", self._on_actuation_middle, 10)
 
@@ -73,6 +85,7 @@ class SimRobNode(Node):
 
     def _on_actuation_middle(self, msg: ActuationMiddle) -> None:
         """Inoltra i comandi filtrati del Perceptor a RobotAgent."""
+        self._received_middle_cmd = True
         self._agent.set_command(
             vx=msg.vx,
             vy=msg.vy,
@@ -119,6 +132,26 @@ class SimRobNode(Node):
         self._last_effort = effort
 
         self._agent.update_joints(q, dq, effort)
+        self._total_joint_steps += 1
+        if (
+            self._init_cmd is not None
+            and not self._init_cmd_applied
+            and not self._received_middle_cmd
+            and self._total_joint_steps == 500
+        ):
+            vx, vy, wz, head_yaw, head_pitch = self._init_cmd
+            self._agent.set_command(
+                vx=vx,
+                vy=vy,
+                wz=wz,
+                head_yaw=head_yaw,
+                head_pitch=head_pitch,
+            )
+            self._init_cmd_applied = True
+            self.get_logger().info(
+                f"Comando iniziale applicato (vx={vx:.2f}, vy={vy:.2f}, wz={wz:.2f}, "
+                f"head=({head_yaw:.2f}, {head_pitch:.2f}))"
+            )
         torques = self._agent.step()
 
         out_msg = Float64MultiArray()
@@ -176,8 +209,29 @@ class SimRobNode(Node):
 
 def main() -> None:
     """Avvia il nodo SimRobNode finché non viene interrotto con Ctrl+C."""
+    parser = argparse.ArgumentParser(description="Nodo ROS 2 SIM_ROB per Booster K1.")
+    parser.add_argument(
+        "--no-rl",
+        action="store_true",
+        help="Disattiva k1_walk.onnx usando solo il mantenimento posa PD statico.",
+    )
+    parser.add_argument(
+        "--namespace",
+        default="robot",
+        help="Namespace ROS 2 per i topic relativi (default: robot).",
+    )
+    parser.add_argument("--vx", type=float, default=0.0, help="Velocita' iniziale vx [m/s].")
+    parser.add_argument("--vy", type=float, default=0.0, help="Velocita' iniziale vy [m/s].")
+    parser.add_argument("--wz", type=float, default=0.0, help="Velocita' iniziale wz [rad/s].")
+    parser.add_argument("--head-yaw", type=float, default=0.0, help="Yaw iniziale testa [rad].")
+    parser.add_argument("--head-pitch", type=float, default=0.0, help="Pitch iniziale testa [rad].")
+    args = parser.parse_args()
+
+    cmd_vals = (args.vx, args.vy, args.wz, args.head_yaw, args.head_pitch)
+    init_cmd = cmd_vals if any(v != 0.0 for v in cmd_vals) else None
+
     rclpy.init()
-    node = SimRobNode(use_rl=False)
+    node = SimRobNode(use_rl=not args.no_rl, namespace=args.namespace, init_cmd=init_cmd)
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

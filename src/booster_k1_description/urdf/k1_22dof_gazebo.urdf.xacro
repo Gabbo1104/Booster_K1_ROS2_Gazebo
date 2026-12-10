@@ -70,7 +70,7 @@
     <child link="aahead_yaw_link" />
     <axis xyz="0 0 1" />
     <limit lower="-1.012" upper="1.012" effort="6.0" velocity="7.85" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="1.0" friction="0.01" />
   </joint>
   <link name="aahead_pitch_link">
     <inertial>
@@ -99,7 +99,7 @@
     <child link="aahead_pitch_link" />
     <axis xyz="0 1 0" />
     <limit lower="-0.314" upper="0.794" effort="6.0" velocity="7.85" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="1.0" friction="0.01" />
   </joint>
   <link name="aaleft_shoulder_pitch_link">
     <inertial>
@@ -122,7 +122,7 @@
     <child link="aaleft_shoulder_pitch_link" />
     <axis xyz="0 1 0" />
     <limit lower="-2.932" upper="1.196" effort="14.0" velocity="33.51" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="left_shoulder_roll_link">
     <inertial>
@@ -151,7 +151,7 @@
     <child link="left_shoulder_roll_link" />
     <axis xyz="1 0 0" />
     <limit lower="-1.642" upper="1.629" effort="14.0" velocity="33.51" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="left_elbow_pitch_link">
     <inertial>
@@ -180,7 +180,7 @@
     <child link="left_elbow_pitch_link" />
     <axis xyz="0 1 0" />
     <limit lower="-1.885" upper="1.885" effort="14.0" velocity="33.51" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="left_elbow_yaw_link">
     <inertial>
@@ -209,7 +209,7 @@
     <child link="left_elbow_yaw_link" />
     <axis xyz="0 0 1" />
     <limit lower="-2.242" upper="0.816" effort="14.0" velocity="33.51" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="aaright_shoulder_pitch_link">
     <inertial>
@@ -232,7 +232,7 @@
     <child link="aaright_shoulder_pitch_link" />
     <axis xyz="0 1 0" />
     <limit lower="-2.932" upper="1.196" effort="14.0" velocity="33.51" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="right_shoulder_roll_link">
     <inertial>
@@ -261,7 +261,7 @@
     <child link="right_shoulder_roll_link" />
     <axis xyz="1 0 0" />
     <limit lower="-1.642" upper="1.629" effort="14.0" velocity="33.51" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="right_elbow_pitch_link">
     <inertial>
@@ -290,7 +290,7 @@
     <child link="right_elbow_pitch_link" />
     <axis xyz="0 1 0" />
     <limit lower="-1.885" upper="1.885" effort="14.0" velocity="33.51" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="right_elbow_yaw_link">
     <inertial>
@@ -319,7 +319,7 @@
     <child link="right_elbow_yaw_link" />
     <axis xyz="0 0 1" />
     <limit lower="-0.816" upper="2.242" effort="14.0" velocity="33.51" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="left_hip_pitch_link">
     <inertial>
@@ -342,7 +342,7 @@
     <child link="left_hip_pitch_link" />
     <axis xyz="0 1 0" />
     <limit lower="-2.958" upper="2.226" effort="68.0" velocity="14.66" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="left_hip_roll_link">
     <inertial>
@@ -371,7 +371,7 @@
     <child link="left_hip_roll_link" />
     <axis xyz="1 0 0" />
     <limit lower="-0.375" upper="1.536" effort="43.0" velocity="12.57" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="left_hip_yaw_link">
     <inertial>
@@ -400,7 +400,7 @@
     <child link="left_hip_yaw_link" />
     <axis xyz="0 0 1" />
     <limit lower="-1.012" upper="1.012" effort="38.3" velocity="17.59" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="left_knee_pitch_link">
     <inertial>
@@ -435,7 +435,7 @@
     <child link="left_knee_pitch_link" />
     <axis xyz="0 1 0" />
     <limit lower="0." upper="2.321" effort="112.0" velocity="12.57" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="left_ankle_pitch_link">
     <inertial>
@@ -458,7 +458,7 @@
     <child link="left_ankle_pitch_link" />
     <axis xyz="0 1 0" />
     <limit lower="-0.87" upper="0.345" effort="38.3" velocity="17.59" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="1.5" friction="0.01" />
   </joint>
   <link name="left_ankle_roll_link">
     <inertial>
@@ -487,7 +487,7 @@
     <child link="left_ankle_roll_link" />
     <axis xyz="1 0 0" />
     <limit lower="-0.345" upper="0.345" effort="38.3" velocity="17.59" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="1.5" friction="0.01" />
   </joint>
   <link name="right_hip_pitch_link">
     <inertial>
@@ -510,7 +510,7 @@
     <child link="right_hip_pitch_link" />
     <axis xyz="0 1 0" />
     <limit lower="-2.958" upper="2.226" effort="68.0" velocity="14.66" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="right_hip_roll_link">
     <inertial>
@@ -539,7 +539,7 @@
     <child link="right_hip_roll_link" />
     <axis xyz="1 0 0" />
     <limit lower="-1.536" upper="0.375" effort="43.0" velocity="12.57" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="right_hip_yaw_link">
     <inertial>
@@ -568,7 +568,7 @@
     <child link="right_hip_yaw_link" />
     <axis xyz="0 0 1" />
     <limit lower="-1.012" upper="1.012" effort="38.3" velocity="17.59" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="right_knee_pitch_link">
     <inertial>
@@ -603,7 +603,7 @@
     <child link="right_knee_pitch_link" />
     <axis xyz="0 1 0" />
     <limit lower="0." upper="2.321" effort="112.0" velocity="12.57" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="2.0" friction="0.01" />
   </joint>
   <link name="right_ankle_pitch_link">
     <inertial>
@@ -626,7 +626,7 @@
     <child link="right_ankle_pitch_link" />
     <axis xyz="0 1 0" />
     <limit lower="-0.87" upper="0.345" effort="38.3" velocity="17.59" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="1.5" friction="0.01" />
   </joint>
   <link name="right_ankle_roll_link">
     <inertial>
@@ -655,7 +655,7 @@
     <child link="right_ankle_roll_link" />
     <axis xyz="1 0 0" />
     <limit lower="-0.345" upper="0.345" effort="38.3" velocity="17.59" />
-    <dynamics damping="0.05" friction="0.01" />
+    <dynamics damping="1.5" friction="0.01" />
   </joint>
   <link name="head_realsense_rgb_link" />
   <joint name="head_realsense_rgb_joint" type="fixed">
