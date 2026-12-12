@@ -1,6 +1,6 @@
 # LEGGERE — Guida Completa per Collaborare sul Progetto Booster K1
 
-Benvenuto nel repository del progetto **Booster K1 (22 DoF)** su **ROS 2 Lyrical** e **Gazebo Sim 10** in **Python 3.14 ad alte prestazioni**.  
+Benvenuto nel repository del progetto **Booster K1 (22 DoF)** su **ROS 2 Lyrical** e **Gazebo Sim 10** in **Python 3.14 ad alte prestazioni**.
 Qui trovi **tutto quello che è già stato fatto finora** e **tutto quello che devi sapere** per configurare il tuo PC ed iniziare a lavorare sullo stesso repository senza intoppi.
 
 > Documenti collegati:
@@ -29,6 +29,7 @@ L'architettura software segue i 3 livelli definiti in [`architecture.md`](./arch
 Lo stato aggiornato di tutte le fasi è tracciato in [`PROGRES.md`](./PROGRES.md). Qui di seguito trovi i dettagli dell'ambiente di base e degli asset scaricati nelle fasi iniziali:
 
 ### A. Stack Python 3.14 ad alte prestazioni (`requirements.txt` & `pyproject.toml`)
+
 Tutte le librerie core sono state scelte e verificate insieme a **ROS 2 Lyrical** (`rclpy`, `cv_bridge`, `cv2 4.10.0`):
 - **Gestione pacchetti & venv**: `uv`
 - **Inferenza RL locomozione**: `onnxruntime==1.32.0` (`CPUExecutionProvider`) + `onnx==1.23.2`
@@ -39,6 +40,7 @@ Tutte le librerie core sono state scelte e verificate insieme a **ROS 2 Lyrical*
 - **Test & formattazione/linting**: `pytest==9.2.0`, `httpx==0.29.0`, `ruff` (configurato in [`pyproject.toml`](../pyproject.toml))
 
 ### B. Modello Ufficiale Booster K1 (22 DoF) scaricato
+
 Da `BoosterRobotics/booster_assets` sono già presenti nel repository:
 - `src/booster_k1_description/urdf/K1_22dof.urdf` e `K1_locomotion.urdf`
 - `src/booster_k1_description/mjcf/K1_22dof.xml` e `K1_22dof_parallel.xml`
@@ -46,18 +48,21 @@ Da `BoosterRobotics/booster_assets` sono già presenti nel repository:
 - Licenza ufficiale: `src/booster_k1_description/LICENSE_booster_assets`
 
 ### C. Policy di camminata ufficiale esportata e validata in ONNX
+
 Da `BoosterRobotics/booster_deploy` è stata scaricata la policy ufficiale `k1_walk.pt` e convertita in **ONNX** tramite [`scripts/export_k1_onnx.py`](../scripts/export_k1_onnx.py) (così a runtime non serve installare PyTorch in `.venv`):
 - `src/booster_k1_control/models/k1_walk.pt` (originale TorchScript, 2.1 MB)
 - `src/booster_k1_control/models/k1_walk.onnx` (modello esportato, 2.0 MB, `obs: [1, 690] -> actions: [1, 20]`)
 - `src/booster_k1_control/models/LICENSE_booster_deploy`
 
 ### D. Benchmark e verifiche già eseguite
+
 - Equivalenza numerica `k1_walk.pt` vs `k1_walk.onnx` su 16 input casuali: **`max_abs_diff = 2.623e-06`**
 - Latenza media inferenza **ONNX Runtime CPU**: **`0.121 ms`**
 - **Pinocchio 4.1.0** su `K1_22dof.urdf` (`nq=29, nv=28`, 22 DoF attuati — `FK + CoM + Jacobiani`): **`22.69 µs`**
 - Loop PD 22-DoF compilato con **Numba `@njit`**: **`1.85 µs`**
 
 ### E. Strumenti di collaborazione già configurati nel repo
+
 - [`.gitignore`](../.gitignore): esclude `.venv/`, `build/`, `install/`, `log/`, `__pycache__/`, `.pytest_cache/`, bag ROS 2 e file temporanei.
 - [`scripts/bootstrap.sh`](../scripts/bootstrap.sh): script automatico per ricreare `.venv` con `uv` e verificare tutto in un comando.
 - [`.vscode/settings.json`](../.vscode/settings.json) e [`.vscode/extensions.json`](../.vscode/extensions.json): configurazione condivisa VS Code (interprete `.venv`, path ROS 2 Lyrical per l'autocomplete, formattazione automatica).
@@ -68,16 +73,20 @@ Da `BoosterRobotics/booster_deploy` è stata scaricata la policy ufficiale `k1_w
 ## 3. Tutto quello che devi sapere per lavorare sul progetto
 
 ### 1. Prerequisiti di sistema sul tuo PC
+
 - **OS**: Ubuntu 26.04 LTS
 - **ROS 2 Lyrical** (`/opt/ros/lyrical`) con i pacchetti Gazebo e controllo già installati (`ros-lyrical-desktop`, `ros-lyrical-ros-gz`, `ros-lyrical-gz-ros2-control`, `ros-lyrical-ros2-controllers`, `ros-lyrical-xacro`, `ros-lyrical-robot-state-publisher`).
 - **Python 3.14** (`/usr/bin/python3.14`).
 - **`uv`** (gestore ambienti/pacchetti veloce in Rust). Se non lo hai ancora:
+
   ```bash
   curl -LsSf https://astral.sh/uv/install.sh | sh
   ```
 
 ### 2. Setup iniziale dopo `git clone` (1 solo comando)
+
 Poiché `.venv/`, `build/`, `install/` e `log/` **non** vengono caricati su Git, dopo aver clonato il repository lancia:
+
 ```bash
 git clone https://github.com/Gabbo1104/Booster_K1_ROS2_Gazebo.git
 cd Booster_K1_ROS2_Gazebo
@@ -85,12 +94,15 @@ cd Booster_K1_ROS2_Gazebo
 ```
 
 > [!IMPORTANT]
-> **Regola fondamentale su `.venv` (Python 3.14 + `--system-site-packages`)**:  
-> I binding C++ di ROS 2 Lyrical (`rclpy`, `cv_bridge`, `cv2`) sono compilati per `/usr/bin/python3.14` di sistema.  
+> **Regola fondamentale su `.venv` (Python 3.14 + `--system-site-packages`)**:
+>
+> I binding C++ di ROS 2 Lyrical (`rclpy`, `cv_bridge`, `cv2`) sono compilati per `/usr/bin/python3.14` di sistema.
 > **Non creare mai `.venv` con una versione diversa da Python 3.14 né senza `--system-site-packages`**, altrimenti `import rclpy` o `import cv_bridge` falliranno. Usa sempre `./scripts/bootstrap.sh`.
 
 ### 3. Comandi da eseguire in ogni nuovo terminale
+
 Prima di compilare o eseguire codice ROS 2 / Python in **Bash**:
+
 ```bash
 source /opt/ros/lyrical/setup.bash
 source .venv/bin/activate
@@ -99,6 +111,7 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 ```
 
 Se invece usi la shell **`fish`**, usa i rispettivi script `.fish` (non quelli `.bash`):
+
 ```fish
 source /opt/ros/lyrical/setup.fish
 source .venv/bin/activate.fish
@@ -107,29 +120,36 @@ set -gx ROS_AUTOMATIC_DISCOVERY_RANGE LOCALHOST
 ```
 
 > [!WARNING]
-> **Attenzione se lavoriamo nella stessa stanza / sulla stessa rete Wi-Fi**:  
-> Di default ROS 2 scopre automaticamente tutti i nodi sulla stessa rete locale: senza `export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, i nodi lanciati sul tuo PC potrebbero connettersi al simulatore Gazebo dell'altro PC!  
+> **Attenzione se lavoriamo nella stessa stanza / sulla stessa rete Wi-Fi**:
+>
+> Di default ROS 2 scopre automaticamente tutti i nodi sulla stessa rete locale: senza `export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, i nodi lanciati sul tuo PC potrebbero connettersi al simulatore Gazebo dell'altro PC!
 > Tieni sempre impostata `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` (puoi anche aggiungerla al tuo `~/.bashrc` durante lo sviluppo locale).
 
 ### 4. VS Code e visualizzazione di `architecture.md`
+
 - Il grafico dentro [`architecture.md`](./architecture.md) inizialmente non si vedeva nella Markdown Preview di VS Code (`Ctrl+Shift+V`) per due motivi:
   1. Il file usava la sintassi non standard `:::mermaid ... :::` e spazi extra dopo `-->`. **È già stato corretto nella Fase 2** (vedi Sezione 5.1).
   2. VS Code moderno (`1.104+` / `1.148+`) ha già il **supporto Mermaid integrato nativamente**: se hai installata la vecchia estensione **`bierner.markdown-mermaid`** (ora deprecata), **disinstallala** perché va in conflitto con il renderer nativo. Assicurati inoltre che la cartella del progetto sia marcata come *Trusted* (*Workspace Trust*).
 
 ### 5. Workflow Git per lavorare insieme senza conflitti
+
 Usiamo **GitHub Flow** (semplice e pulito):
 1. **`main` resta sempre pulito e funzionante** (non fare push diretti di codice non testato su `main`).
 2. **Prima di iniziare una modifica**, aggiornati e crea un branch dedicato:
+
    ```bash
    git switch main
    git pull
    git switch -c feat/nome-breve-feature   # es: feat/interfaces-xacro, fix/pd-gains
    ```
+
 3. **Prima di fare commit di file Python**, formatta e controlla con `ruff` (così evitiamo diff inutili dovuti a spazi o stili diversi):
+
    ```bash
    .venv/bin/ruff format .
    .venv/bin/ruff check .
    ```
+
 4. **Fai push del branch e apri una Pull Request** su GitHub verso `main`; quando la CI è verde e l'altro ha dato un'occhiata, si fa Merge.
 5. **Aggiorna [`PROGRES.md`](./PROGRES.md) e [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md)** quando una fase o un modulo chiave viene completato.
 
@@ -140,7 +160,7 @@ Usiamo **GitHub Flow** (semplice e pulito):
 Tutte le fasi dettagliate sono in [`PLAN.md`](./PLAN.md) e tracciate in [`PROGRES.md`](./PROGRES.md):
 - ~~**Fase 2**: Fix `architecture.md`, creazione messaggi `booster_k1_interfaces` e `booster_k1_description`~~ *(Completata — spiegata nei minimi dettagli nella Sezione 5 qui sotto)*.
 - ~~**Fase 3**: Pacchetto `booster_k1_sim` (mondo `k1_arena.sdf`, bridge C++, FastDDS SHM, `bringup.launch.py`)~~ *(Completata — spiegata nei minimi dettagli nella Sezione 6 qui sotto)*.
-- **Fase 4**: Layer `SIM_ROB` ([`robot_agent.py`](../robot_agent.py) + [`sim_rob.py`](../sim_rob.py)): **Passo 1 completato** (postura eretta PD a 500 Hz); **Passo 2 implementato nel codice** (pipeline ONNX `k1_walk.onnx` @ 50 Hz + CLI + test `pytest`), ma **la camminata in Gazebo è ancora da sistemare** (spiegato nella Sezione 7).
+- **Fase 4**: ~~Layer `SIM_ROB` ([`robot_agent.py`](../robot_agent.py) + [`sim_rob.py`](../sim_rob.py))~~ *(Completata — **Passo 1** postura eretta PD e **Passo 2** camminata RL `k1_walk.onnx` verificati in Gazebo Sim 10, spiegati nella Sezione 7)*.
 - **Fase 5**: `Middle layer` (`Perceptor`: OpenCV RGB-D, `state_estimator`, `perceptor_node`).
 - **Fase 6**: `Controller` (`Brain` con `py_trees`, Dashboard Web FastAPI/WebSocket `UserInterface` + script esempio).
 - **Fase 7**: Build completo `colcon`, test `pytest` e verifica end-to-end in Gazebo Sim 10.
@@ -197,8 +217,9 @@ Nella **Fase 2** abbiamo costruito tutte le fondamenta ROS 2 su cui poggeranno i
      - Tutte le 24 mesh `.STL` sono mantenute nei `<visual>` per l'estetica, ma **nessuna `<collision>` usa più mesh triangolari**.
      - In particolare, le suole dei piedi (`left_ankle_roll_link` e `right_ankle_roll_link`) usano un `<box size="0.18 0.07 0.036"/>` centrato in `xyz="0.026 0 -0.02"` (conversione esatta in full-extents del box ufficiale in [`K1_22dof.xml`](../src/booster_k1_description/mjcf/K1_22dof.xml), dove MuJoCo usa half-extents `0.09 0.035 0.018`), con attrito e rigidezza di contatto `<mu1>1.0</mu1>`, `<mu2>1.0</mu2>`, `<kp>1000000.0</kp>`, `<kd>100.0</kd>`. Testa e avambracci usano sfere/cilindri leggeri.
      - *Perché*: far collidere mesh `.STL` contro il pavimento a 500 Hz con DART su CPU laptop farebbe crollare il Real-Time Factor e introdurrebbe micro-rimbalzi ai piedi; con i box piatti il contatto piede-terreno è veloce, stabile e deterministico.
-  3. **Smorzamento giunti (`<dynamics damping="..." friction="0.01"/>`)**:
-     - Impostato sui 22 giunti `revolute` con i valori fisici `KD` (`1.0` sulla testa, `2.0` su braccia/anche/ginocchia, `1.5` sulle caviglie) così il solver DART di Gazebo integra lo smorzamento viscoso **implicitamente in C++ a ritardo zero**, evitando oscillazioni numeriche ad alta frequenza sui link leggeri (gomiti, caviglie, testa).
+  3. **Smorzamento giunti (`<dynamics damping="..." friction="0.01"/>`) e inerzia riflessa dei rotori**:
+     - Impostato lo smorzamento viscoso sui 22 giunti `revolute` con i valori fisici `KD` (`1.0` su testa e caviglie, `2.0` su braccia/anche/ginocchia) così il solver DART di Gazebo integra il termine derivativo **implicitamente in C++ a ritardo zero**.
+     - Poiché SDFormat/DART non supporta il tag `<armature>` di MuJoCo, ai 12 link distali (testa, gomiti, ginocchia, caviglie/piedi) è stata aggiunta in `<inertial>` l'inerzia riflessa equivalente dei motoriduttori (tensori 3D che soddisfano la disuguaglianza triangolare `I1 + I2 > I3` mantenendo invariati massa totale `19.666 kg` e centri di massa), evitando picchi di velocità alle caviglie durante i contatti e stabilizzando la camminata Sim2Sim.
   4. **`gz_ros2_control` in modalità `effort` a 500 Hz + posa iniziale `default_joint_pos`**:
      - [`config/ros2_controllers.yaml`](../src/booster_k1_description/config/ros2_controllers.yaml) imposta `controller_manager` a `update_rate: 500` con `joint_state_broadcaster` e `joint_effort_controller` (`forward_command_controller/ForwardCommandController` con `interface_name: effort`) sui 22 giunti nell'ordine canonico di `BoosterRobotics/booster_deploy`.
      - *Perché `effort` e non `position`*: sia la policy RL ufficiale `k1_walk.onnx` sia il controller Pinocchio calcolano le coppie ai motori tramite legge PD $\boldsymbol{\tau} = \text{clip}(\mathbf{K}_p(\mathbf{q}_d - \mathbf{q}) - \mathbf{K}_d\dot{\mathbf{q}}, \pm\boldsymbol{\tau}_{\max})$ a 500 Hz, replicando fedelmente la fisica degli attuatori reali.
@@ -213,6 +234,7 @@ Nella **Fase 2** abbiamo costruito tutte le fondamenta ROS 2 su cui poggeranno i
 ### 5.4 Come compilare e verificare la Fase 2 sul tuo PC dopo `git pull`
 
 1. Aggiorna e compila entrambi i pacchetti (anche semplicemente rilanciando `./scripts/bootstrap.sh`, oppure manualmente):
+
    ```bash
    source /opt/ros/lyrical/setup.bash
    source .venv/bin/activate
@@ -220,12 +242,16 @@ Nella **Fase 2** abbiamo costruito tutte le fondamenta ROS 2 su cui poggeranno i
    source install/setup.bash
    export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
    ```
+
 2. Controlla che i 5 messaggi custom siano visibili e importabili in Python 3.14:
+
    ```bash
    ros2 interface list | grep booster_k1_interfaces
    python -c "from booster_k1_interfaces.msg import Goal, BrainCommand, Percepts, ActuationMiddle, RobotSensors; print('OK', RobotSensors.NUM_JOINTS)"
    ```
+
 3. Controlla che lo Xacro si espanda in un URDF e in un SDF Gazebo validi:
+
    ```bash
    xacro src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro | check_urdf /dev/stdin
    xacro src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro > /tmp/k1_test.urdf && gz sdf -p /tmp/k1_test.urdf > /dev/null && echo "SDF OK"
@@ -238,6 +264,7 @@ Nella **Fase 2** abbiamo costruito tutte le fondamenta ROS 2 su cui poggeranno i
 Nella **Fase 3** abbiamo collegato il modello Xacro della Fase 2 a **Gazebo Sim 10** e ai bridge C++ di ROS 2 Lyrical, creando il pacchetto [`src/booster_k1_sim`](../src/booster_k1_sim):
 
 ### 6.1 Struttura del pacchetto `src/booster_k1_sim`
+
 1. [`worlds/k1_arena.sdf`](../src/booster_k1_sim/worlds/k1_arena.sdf):
    - **Fisica DART a 500 Hz** (`<max_step_size>0.002</max_step_size>`, `real_time_update_rate=500`) abbinata al `controller_manager` a 500 Hz.
    - **Ottimizzazione per Intel UHD 620**: ombre disattivate (`<shadows>false</shadows>`, `<cast_shadows>false</cast_shadows>`) e sole primitive geometriche.
@@ -253,6 +280,7 @@ Nella **Fase 3** abbiamo collegato il modello Xacro della Fase 2 a **Gazebo Sim 
    - Imposta `GZ_SIM_RESOURCE_PATH`, `GZ_SIM_SYSTEM_PLUGIN_PATH`, `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, espande lo Xacro (passando anche `cm_params_files_yaml` generato da [`cm_params_files.yaml.in`](../src/booster_k1_description/cm_params_files.yaml.in)), avvia Gazebo + `robot_state_publisher` + bridge + `ros_gz_sim/create`, e carica `joint_state_broadcaster` e `joint_effort_controller` con `--param-file` verso [`ros2_controllers.yaml`](../src/booster_k1_description/config/ros2_controllers.yaml).
 
 ### 6.2 Come compilare e avviare il simulatore (Fase 3)
+
 ```bash
 source /opt/ros/lyrical/setup.bash
 source .venv/bin/activate
@@ -274,26 +302,30 @@ ros2 launch booster_k1_sim bringup.launch.py headless:=true
 Per procedere in modo graduale e leggibile, tutta la documentazione di progetto è stata organizzata dentro `wiki/` (vedi [`GUIDA_ARCHITETTURA_E_NODI.md`](./GUIDA_ARCHITETTURA_E_NODI.md) e [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md)): è stato completato il **Passo 1** (tenere il Booster K1 in piedi in equilibrio a 500 Hz su Gazebo) ed è stata implementata l'architettura del **Passo 2** (camminata RL con `k1_walk.onnx` a 50 Hz):
 
 ### 7.1 Separazione calcolo puro (`robot_agent.py`) vs nodo ROS 2 (`sim_rob.py`)
+
 1. [`robot_agent.py`](../robot_agent.py) (**puro Python, senza import ROS 2, commentato nel dettaglio**):
    - Contiene l'ordine canonico `CANONICAL_JOINTS` (22 giunti), `POLICY_JOINTS` (20 giunti), `DEFAULT_JOINT_POS`, i guadagni `KP`, `KD`, `EFFORT_LIMIT`, i parametri `K1LocomotionPolicyCfg` / `VelocityCommandCfg` e le funzioni compilate `@numba.njit` (`_pd_torques`, `_projected_gravity_from_xyzw`).
-   - La classe `RobotAgent` espone `reset()`, `update_joints()`, `update_imu()` (con calcolo di `_proj_gravity` e `_yaw`), `set_command()`, `is_fallen()`, `step()`, il parametro `kd_scale` e l'inferenza RL `_update_policy_target()` a 50 Hz (`10 x 69 = 690` osservazioni, offset gomito destro `-0.2`, filtro `0.8`, rampa *slew-rate* e *Heading Hold* su yaw IMU). In caso di caduta (`cos_tilt_threshold=0.5`), `emergency_stop` o assenza di giunti, `step()` restituisce 22 coppie nulle.
+   - La classe `RobotAgent` espone `reset()`, `update_joints()`, `update_imu()` (con calcolo di `_proj_gravity` e `_yaw`), `set_command()`, `is_fallen()`, `step(sim_time=None)`, il parametro `kd_scale` e l'inferenza RL `_update_policy_target()` a 50 Hz in tempo di simulazione (`10 x 69 = 690` osservazioni, offset gomito destro `-0.2`, filtro `0.8`, rampa *slew-rate* e *Heading Hold* su yaw IMU). In caso di caduta (`cos_tilt_threshold=0.5`), `emergency_stop` o assenza di giunti, `step()` restituisce 22 coppie nulle.
 2. [`sim_rob.py`](../sim_rob.py) (**nodo ROS 2 `SimRobNode`**, `namespace="robot"`):
    - Sottoscrive `/joint_states` (`_on_joint_states` @ 500 Hz, QoS `depth=1`, con riordino automatico opzionale dei giunti se i nomi differiscono da `CANONICAL_JOINTS`), `/imu/data` (`_on_imu`, `depth=1`), `"odom"` $\to$ `/robot/odom` (`_on_odom`) e `"actuation_middle"` $\to$ `/robot/actuation_middle` (`_on_actuation_middle`).
-   - Istanzia `RobotAgent(use_rl=use_rl, kd_scale=0.0)` (`use_rl=True` di default), calcola le 22 coppie tramite `RobotAgent.step()` e le pubblica su `/joint_effort_controller/commands` (`depth=1`), inoltra `RobotSensors` su `"sensors"` $\to$ `/robot/sensors` a 100 Hz (`_publish_sensors`) e azzera i motori in chiusura tramite `send_zero_torques()`. Supporta opzioni CLI (`--no-rl`, `--vx`, `--vy`, `--wz`, `--head-yaw`, `--head-pitch`, `--namespace`).
+   - Istanzia `RobotAgent(use_rl=use_rl, kd_scale=0.0)` (`use_rl=True` di default), passa `sim_time` da `/joint_states` a `RobotAgent.step(sim_time=...)` e pubblica le 22 coppie su `/joint_effort_controller/commands` (`depth=1`), inoltra `RobotSensors` su `"sensors"` $\to$ `/robot/sensors` a 100 Hz (`_publish_sensors`) e azzera i motori in chiusura tramite `send_zero_torques()`. Supporta opzioni CLI (`--no-rl`, `--vx`, `--vy`, `--wz`, `--head-yaw`, `--head-pitch`, `--namespace`).
 
-### 7.2 Test aggiunti, stato della camminata e come lanciare controllore + Gazebo
-- **Suite test**: [`tests/test_robot_agent.py`](../tests/test_robot_agent.py) (7 unit test su PD, sicurezza, inferenza ONNX e *Heading Hold*) e [`tests/test_sim_rob.py`](../tests/test_sim_rob.py) (2 test di integrazione ROS 2 su riordino giunti, `emergency_stop`, `RobotSensors` e namespace custom): **`15 passed`** con ROS 2 attivo (**`13 passed, 1 skipped`** senza ROS 2).
+### 7.2 Test aggiunti, taratura Sim2Sim DART e come lanciare controllore + Gazebo
 
-> [!WARNING]
-> **Stato attuale del Passo 2 — Camminata RL in Gazebo da sistemare**:  
-> La pipeline software `k1_walk.onnx` + PD 500 Hz è collegata e verificata dai test unitari, ma **la camminata nel simulatore Gazebo (DART) è ancora da sistemare**: con comando di avanzamento (`python sim_rob.py --vx 0.4`), dopo la fase iniziale il robot tende a correre accelerando progressivamente fino a cadere per terra. La postura eretta statica (`--no-rl`) è invece stabile.
+- **Suite test**: [`tests/test_robot_agent.py`](../tests/test_robot_agent.py) (8 unit test su PD, sicurezza, inferenza ONNX, *Heading Hold* e scheduling su `sim_time`), [`tests/test_sim_rob.py`](../tests/test_sim_rob.py) (2 test di integrazione ROS 2 su riordino giunti, `emergency_stop`, `RobotSensors` e namespace custom) e [`tests/test_codebase_integrity.py`](../tests/test_codebase_integrity.py) (verifica anche inerzie e massa totale di `k1_22dof_gazebo.urdf.xacro`): **`17 passed`** con ROS 2 attivo (**`15 passed, 1 skipped`** senza ROS 2).
+
+> [!NOTE]
+> **Passo 2 completato e verificato in Gazebo Sim 10**:
+>
+> Aggiungendo l'inerzia riflessa dei rotori (`armature` equivalente 3D-valida) sui link distali in [`k1_22dof_gazebo.urdf.xacro`](../src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro) e schedulando la policy a `50 Hz` in `sim_time`, il robot resta fermo in equilibrio (`vx=0.0`, `z=0.551 m`), cammina dritto (`--vx 0.4`, `x=+1.055 m` in 5.5 s senza cadere) e gira su comando (`--vx 0.3 --wz 0.5`).
 
 - **Prova su Gazebo** (avvia prima il **Terminale 1**, poi il **Terminale 2**, entrambi dopo aver eseguito `source /opt/ros/lyrical/setup.bash`, `source .venv/bin/activate`, `source install/setup.bash`, `export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`):
+
   ```bash
   # Terminale 1: postura eretta stabile (Passo 1)
   python sim_rob.py --no-rl
 
-  # Oppure test camminata RL (Passo 2 — ancora da tarare in Gazebo)
+  # Oppure camminata RL (Passo 2 — verificata in Gazebo Sim 10)
   python sim_rob.py --vx 0.4
 
   # Terminale 2: simulatore Gazebo Sim 10

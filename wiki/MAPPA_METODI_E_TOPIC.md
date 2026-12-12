@@ -8,8 +8,7 @@
 
 | Simbolo | Significato | Moduli attuali |
 | :---: | :--- | :--- |
-| ✅ | **Completato e testato** | `Gazebo Sim 10`, [`robot_agent.py`](../robot_agent.py) *(Passo 1 + pipeline ONNX)*, [`sim_rob.py`](../sim_rob.py) *(Passo 1 + CLI RL)* |
-| 🟡 | **Implementato — camminata da sistemare** | `_update_policy_target()` / dinamica locomozione RL in Gazebo *(il robot corre e poi cade)* |
+| ✅ | **Completato e testato** | `Gazebo Sim 10`, [`robot_agent.py`](../robot_agent.py) *(Passi 1 e 2)*, [`sim_rob.py`](../sim_rob.py) *(Passi 1 e 2)* |
 | ⏳ | **Da convertire / implementare nei prossimi passi** | [`perceptor.py`](../perceptor.py) *(Passo 3)*, [`brain.py`](../brain.py) *(Passo 4)* |
 
 ---
@@ -42,7 +41,7 @@ flowchart TB
         p_percept -.->|"ostacoli -> slowdown"| p_actuation
     end
 
-    subgraph simrob_box["SIM_ROB (Nodo ROS 2): sim_rob.py — SimRobNode (✅ Passo 1)"]
+    subgraph simrob_box["SIM_ROB (Nodo ROS 2): sim_rob.py — SimRobNode (✅ Passi 1–2)"]
         direction LR
         sr_joints["_on_joint_states(msg) @ 500 Hz"]
         sr_imu["_on_imu(msg) @ 500 Hz"]
@@ -55,15 +54,15 @@ flowchart TB
         sr_joints -.-> sr_pub_sens
     end
 
-    subgraph agent_box["SIM_ROB (Puro Python): robot_agent.py — RobotAgent (✅ Passo 1)"]
+    subgraph agent_box["SIM_ROB (Puro Python): robot_agent.py — RobotAgent (✅ Passi 1–2)"]
         direction TB
         ra_reset["reset() -> None"]
         ra_uj["update_joints(q, dq, effort) -> None"]
         ra_uimu["update_imu(quat_xyzw, gyro_xyz) -> None"]
         ra_setcmd["set_command(vx, vy, wz, head, estop) -> None"]
         ra_fallen["is_fallen() -> bool"]
-        ra_policy["_update_policy_target() (🟡 ONNX attivo — camminata da sistemare)"]
-        ra_step["step() -> ndarray[22]"]
+        ra_policy["_update_policy_target() (✅ ONNX 50 Hz)"]
+        ra_step["step(sim_time=None) -> ndarray[22]"]
         ra_pd["_pd_torques(...) @numba.njit"]
         ra_uimu --> ra_fallen
         ra_fallen --> ra_step
@@ -100,11 +99,9 @@ flowchart TB
     sr_joints -->|"/joint_effort_controller/commands (Float64MultiArray @ 500 Hz)"| gz
 
     classDef doneNode fill:#e6f7ed,stroke:#2f855a,color:#1c4532
-    classDef nextNode fill:#fefcbf,stroke:#b7791f,color:#744210
     classDef todoNode fill:#ebf8ff,stroke:#3182ce,color:#1a365d
 
-    class gz,ra_reset,ra_uj,ra_uimu,ra_setcmd,ra_fallen,ra_step,ra_pd,sr_joints,sr_imu,sr_odom,sr_cmd,sr_pub_sens,sr_zero doneNode
-    class ra_policy nextNode
+    class gz,ra_reset,ra_uj,ra_uimu,ra_setcmd,ra_fallen,ra_policy,ra_step,ra_pd,sr_joints,sr_imu,sr_odom,sr_cmd,sr_pub_sens,sr_zero doneNode
     class p_on_sensors,p_on_depth,p_on_cmd,p_percept,p_actuation,b_on_percepts,b_sense,b_plan,b_act,b_step todoNode
 ```
 
@@ -144,7 +141,7 @@ sequenceDiagram
 
 ## 3. Dettaglio Metodi per ogni File
 
-### Tabella 1 — [`robot_agent.py`](../robot_agent.py) (`RobotAgent` + funzioni `@numba.njit`) — Stato: ✅ Passo 1 · 🟡 Passo 2 implementato (camminata da sistemare) ([`tests/test_robot_agent.py`](../tests/test_robot_agent.py))
+### Tabella 1 — [`robot_agent.py`](../robot_agent.py) (`RobotAgent` + funzioni `@numba.njit`) — Stato: ✅ Passi 1 e 2 completati ([`tests/test_robot_agent.py`](../tests/test_robot_agent.py))
 
 | Simbolo / Metodo | Firma e default | Ritorna | Chi lo chiama | Cosa fa |
 | :--- | :--- | :--- | :--- | :--- |
@@ -156,12 +153,12 @@ sequenceDiagram
 | `update_imu` | `(quat_xyzw=(0,0,0,1), gyro_xyz=(0,0,0))` | `None` | `SimRobNode._on_imu()` | Salva giroscopio e aggiorna `_proj_gravity` e `_yaw` (per *Heading Hold*). |
 | `set_command` | `(vx=0.0, vy=0.0, wz=0.0, head_yaw=0.0, head_pitch=0.0, emergency_stop=False)` | `None` | `SimRobNode._on_actuation_middle()` | Imposta velocità desiderate, angoli testa e flag `emergency_stop`. |
 | `is_fallen` | `(cos_tilt_threshold=0.5)` | `bool` | `step()`, `SimRobNode._publish_sensors()` | Controlla se l'inclinazione supera ~60° (`_proj_gravity[2] > -0.5`). |
-| `_update_policy_target` *(🟡 da sistemare in Gazebo)* | `()` | `None` | `step()` (ogni `decimation` cicli) | Esegue `k1_walk.onnx` (`10 x 69`) a 50 Hz con *slew-rate* e *Heading Hold*; camminata in Gazebo da tarare (il robot corre e poi cade). |
-| `step` | `()` | `ndarray[22]` | `SimRobNode._on_joint_states()` | Restituisce 22 zeri se fermo/caduto/senza giunti; altrimenti coppie PD. |
+| `_update_policy_target` *(✅ attivo)* | `()` | `None` | `step()` (a `50 Hz` in `sim_time`) | Esegue `k1_walk.onnx` (`10 x 69`) a `50 Hz` con *slew-rate* e *Heading Hold*. |
+| `step` | `(sim_time=None)` | `ndarray[22]` | `SimRobNode._on_joint_states()` | Restituisce 22 zeri se fermo/caduto/senza giunti; altrimenti coppie PD. |
 
 ---
 
-### Tabella 2 — [`sim_rob.py`](../sim_rob.py) (`SimRobNode`) — Stato: ✅ Passo 1 + CLI RL Passo 2 ([`tests/test_sim_rob.py`](../tests/test_sim_rob.py))
+### Tabella 2 — [`sim_rob.py`](../sim_rob.py) (`SimRobNode`) — Stato: ✅ Passi 1 e 2 completati ([`tests/test_sim_rob.py`](../tests/test_sim_rob.py))
 
 | Funzione / Metodo | Topic in ingresso | Metodi `RobotAgent` chiamati | Topic in uscita | Frequenza / Trigger |
 | :--- | :--- | :--- | :--- | :--- |

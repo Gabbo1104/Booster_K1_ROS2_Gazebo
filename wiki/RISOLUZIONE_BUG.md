@@ -35,6 +35,7 @@ Documento di riepilogo di tutti i **13 bug** rilevati durante l'audit delle Fasi
   2. Aggiunta la configurazione completa di `joint_state_broadcaster` in `ros2_controllers.yaml` e unificati i due spawner in un solo nodo `spawner` in `bringup.launch.py` con `--param-file` esplicito.
 
 **Codice precedente (`k1_22dof_gazebo.urdf.xacro` + `bringup.launch.py`):**
+
 ```xml
 <!-- src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro -->
 <robot name="booster_k1" xmlns:xacro="http://www.ros.org/wiki/xacro">
@@ -46,6 +47,7 @@ Documento di riepilogo di tutti i **13 bug** rilevati durante l'audit delle Fasi
     </plugin>
   </gazebo>
 ```
+
 ```python
 # src/booster_k1_sim/launch/bringup.launch.py (due spawner separati)
     jsb_spawner = Node(
@@ -63,6 +65,7 @@ Documento di riepilogo di tutti i **13 bug** rilevati durante l'audit delle Fasi
 ```
 
 **Codice finale corretto (`cm_params_files.yaml.in` + `CMakeLists.txt` + `k1_22dof_gazebo.urdf.xacro` + `bringup.launch.py`):**
+
 ```yaml
 # src/booster_k1_description/cm_params_files.yaml.in
 controller_manager:
@@ -74,6 +77,7 @@ controller_manager:
       params_file:
         - "@INSTALLED_CONTROLLERS_YAML@"
 ```
+
 ```xml
 <!-- src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro -->
 <robot name="booster_k1" xmlns:xacro="http://www.ros.org/wiki/xacro">
@@ -87,6 +91,7 @@ controller_manager:
     </plugin>
   </gazebo>
 ```
+
 ```python
 # src/booster_k1_sim/launch/bringup.launch.py
     controllers_spawner = Node(
@@ -118,6 +123,7 @@ controller_manager:
 - **Soluzione adottata**: Aggiunto il blocco **PEP 723** (`# /// script`) con indice `pytorch-cpu` per esecuzione isolata con `uv run scripts/export_k1_onnx.py`; reso lazy/opzionale `import torch` usando `TYPE_CHECKING` per i type hints e gestita l'assenza in `export_and_validate()` con un messaggio esplicito su `stderr` e codice di uscita `1`.
 
 **Codice precedente (`scripts/export_k1_onnx.py`):**
+
 ```python
 import numpy as np
 import onnx
@@ -129,6 +135,7 @@ def _infer_input_dim(actor: torch.nn.Module) -> int:
 ```
 
 **Codice finale corretto (`scripts/export_k1_onnx.py`):**
+
 ```python
 #!/usr/bin/env python3
 # /// script
@@ -186,6 +193,7 @@ def export_and_validate(pt_path: Path, onnx_path: Path) -> None:
 - **Soluzione adottata**: Estratto il rilevamento dell'attivazione in `_detect_activation_name()` con regex word-boundary (`\brelu\b`, `\bsilu\b`, `\btanh\b`, `\belu\b`); raccolti tutti i layer `Linear` tramite filtraggio su `.weight` (`v.ndim == 2` + `.bias` corrispondente) e ordinamento naturale `_natural_layer_key()`; usata ricerca sicura con `next(..., None)` su `{**buffers, **params}`.
 
 **Codice precedente (`scripts/export_k1_onnx.py`):**
+
 ```python
             if has_norm:
                 mean_key = next(k for k in buffers if "mean" in k.lower())
@@ -216,6 +224,7 @@ def export_and_validate(pt_path: Path, onnx_path: Path) -> None:
 ```
 
 **Codice finale corretto (`scripts/export_k1_onnx.py`):**
+
 ```python
 def _detect_activation_name(code_str: str) -> str:
     """Detect MLP activation function from TorchScript code using word boundaries."""
@@ -259,6 +268,7 @@ def _natural_layer_key(weight_key: str) -> tuple[int | str, ...]:
 - **Soluzione adottata**: Aggiunti `<gazebo_ros gazebo_model_path="${prefix}/.."/>` e `<gazebo_ros gazebo_media_path="${prefix}/.."/>` in `package.xml` e registrato un environment hook `.dsv.in` in `CMakeLists.txt` che aggiunge `share` a `GZ_SIM_RESOURCE_PATH`.
 
 **Codice precedente (`src/booster_k1_description/package.xml`):**
+
 ```xml
   <export>
     <build_type>ament_cmake</build_type>
@@ -266,6 +276,7 @@ def _natural_layer_key(weight_key: str) -> tuple[int | str, ...]:
 ```
 
 **Codice finale corretto (`src/booster_k1_description/package.xml` + `hooks/booster_k1_description.dsv.in` + `CMakeLists.txt`):**
+
 ```xml
 <!-- src/booster_k1_description/package.xml -->
   <export>
@@ -274,10 +285,12 @@ def _natural_layer_key(weight_key: str) -> tuple[int | str, ...]:
     <gazebo_ros gazebo_media_path="${prefix}/.."/>
   </export>
 ```
+
 ```text
 # src/booster_k1_description/hooks/booster_k1_description.dsv.in
 prepend-non-duplicate;GZ_SIM_RESOURCE_PATH;share
 ```
+
 ```cmake
 # src/booster_k1_description/CMakeLists.txt
 ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/booster_k1_description.dsv.in")
@@ -294,6 +307,7 @@ ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/booster_k1_descriptio
 - **Soluzione adottata**: Aggiornata la CI con `uvx ruff@0.17.6 format --check .`, `uvx ruff@0.17.6 check .` e l'esecuzione della suite [`tests/test_codebase_integrity.py`](../tests/test_codebase_integrity.py) via `pytest -v`, che valida anche `.xacro`, `.sdf`, `.yaml`, la coerenza dei 22 giunti e il modello ONNX.
 
 **Codice precedente (`.github/workflows/ci.yml`):**
+
 ```yaml
       - name: Run Ruff lint check
         run: uvx ruff check scripts/ src/
@@ -309,6 +323,7 @@ ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/booster_k1_descriptio
 ```
 
 **Codice finale corretto (`.github/workflows/ci.yml`):**
+
 ```yaml
       - name: Run Ruff format and lint checks
         run: |
@@ -340,6 +355,7 @@ ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/booster_k1_descriptio
 - **Soluzione adottata**: Aggiunto il plugin `gz::sim::systems::OdometryPublisher` in `k1_22dof_gazebo.urdf.xacro` (`odom -> trunk`, `dimensions=3`, `200 Hz`) e sostituito `/booster_k1/sim_poses` in `ros_gz_bridge.yaml` con il bridge `/booster_k1/odom` (`nav_msgs/msg/Odometry` $\leftrightarrow$ `gz.msgs.Odometry`), aggiornando `package.xml` da `tf2_msgs` a `nav_msgs`.
 
 **Codice precedente (`src/booster_k1_sim/config/ros_gz_bridge.yaml` + `src/booster_k1_sim/package.xml`):**
+
 ```yaml
 - ros_topic_name: "/booster_k1/sim_poses"
   gz_topic_name: "/world/k1_arena/dynamic_pose/info"
@@ -348,11 +364,13 @@ ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/booster_k1_descriptio
   lazy: true
   direction: GZ_TO_ROS
 ```
+
 ```xml
   <exec_depend>tf2_msgs</exec_depend>
 ```
 
 **Codice finale corretto (`src/booster_k1_sim/config/ros_gz_bridge.yaml` + `src/booster_k1_sim/package.xml` + `bringup.launch.py`):**
+
 ```yaml
 - ros_topic_name: "/booster_k1/odom"
   gz_topic_name: "/booster_k1/odom"
@@ -361,9 +379,11 @@ ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/booster_k1_descriptio
   lazy: false
   direction: GZ_TO_ROS
 ```
+
 ```xml
   <exec_depend>nav_msgs</exec_depend>
 ```
+
 ```python
     ros_gz_bridge = Node(
         package="ros_gz_bridge",
@@ -387,6 +407,7 @@ ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/booster_k1_descriptio
 - **Soluzione adottata**: Attivato `.venv/bin/activate` prima di `colcon build` in `bootstrap.sh` e aggiunto `source install/setup.bash` sia al riepilogo finale di `bootstrap.sh` sia al `README.md`.
 
 **Codice precedente (`scripts/bootstrap.sh` + `README.md`):**
+
 ```bash
 # scripts/bootstrap.sh
 if find src -maxdepth 2 -name "package.xml" | grep -q .; then
@@ -398,6 +419,7 @@ echo "  source /opt/ros/lyrical/setup.bash"
 echo "  source .venv/bin/activate"
 echo "  export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST"
 ```
+
 ```bash
 # README.md
 source /opt/ros/lyrical/setup.bash
@@ -406,6 +428,7 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 ```
 
 **Codice finale corretto (`scripts/bootstrap.sh` + `README.md`):**
+
 ```bash
 # scripts/bootstrap.sh
 if find src -maxdepth 2 -name "package.xml" | grep -q .; then
@@ -421,6 +444,7 @@ echo "  source .venv/bin/activate"
 echo "  source install/setup.bash"
 echo "  export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST"
 ```
+
 ```bash
 # README.md
 source /opt/ros/lyrical/setup.bash
@@ -443,6 +467,7 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 - **Soluzione adottata**: Sostituito `<gz_frame_id>` con `<frame_id>`, aggiunto `<sensor name="trunk_imu">` con le 10 `state_interface` in `<ros2_control>`, aggiunto il frame fisso `head_realsense_gz_link` (`rpy="0 0.264592 0"`) e integrato il plugin `gz::sim::systems::OdometryPublisher`.
 
 **Codice precedente (`src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro`):**
+
 ```xml
   <gazebo reference="trunk">
     <sensor name="trunk_imu" type="imu">
@@ -461,6 +486,7 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 ```
 
 **Codice finale corretto (`src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro`):**
+
 ```xml
   <link name="head_realsense_gz_link" />
   <joint name="head_realsense_gz_joint" type="fixed">
@@ -517,6 +543,7 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 - **Soluzione adottata**: Impostato `spawn_z` di default a `"0.555"` in `bringup.launch.py` e aggiunta la sezione `joint_state_broadcaster.ros__parameters` con `interfaces: [position, velocity, effort]` e la lista `joints` nell'ordine canonico a 22 giunti in `ros2_controllers.yaml`.
 
 **Codice precedente (`bringup.launch.py` + `ros2_controllers.yaml`):**
+
 ```text
             DeclareLaunchArgument(
                 "spawn_z",
@@ -524,6 +551,7 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
                 description="Initial trunk spawn height [m] above ground plane.",
             ),
 ```
+
 ```yaml
     joint_state_broadcaster:
       type: joint_state_broadcaster/JointStateBroadcaster
@@ -535,6 +563,7 @@ joint_effort_controller:
 ```
 
 **Codice finale corretto (`bringup.launch.py` + `ros2_controllers.yaml`):**
+
 ```text
             DeclareLaunchArgument(
                 "spawn_z",
@@ -542,6 +571,7 @@ joint_effort_controller:
                 description="Initial trunk spawn height [m] above ground plane.",
             ),
 ```
+
 ```yaml
 joint_state_broadcaster:
   ros__parameters:
@@ -566,6 +596,7 @@ joint_state_broadcaster:
 - **Soluzione adottata**: Corretto `<box size="0.12 0.16 0.2" />` nello Xacro e aggiunti range compatibili verificati (incluso `numpy>=2.5,<3.0` e `ruff==0.17.6`) in `requirements.txt`.
 
 **Codice precedente (`k1_22dof_gazebo.urdf.xacro` + `requirements.txt`):**
+
 ```xml
     <collision>
       <origin xyz="0 0 0.1" rpy="0 0 0" />
@@ -574,6 +605,7 @@ joint_state_broadcaster:
       </geometry>
     </collision>
 ```
+
 ```text
 onnxruntime
 onnx
@@ -584,6 +616,7 @@ ruff
 ```
 
 **Codice finale corretto (`k1_22dof_gazebo.urdf.xacro` + `requirements.txt`):**
+
 ```xml
     <collision>
       <origin xyz="0 0 0.1" rpy="0 0 0" />
@@ -592,6 +625,7 @@ ruff
       </geometry>
     </collision>
 ```
+
 ```text
 numpy>=2.5,<3.0
 onnxruntime>=1.32,<2.0
@@ -620,10 +654,12 @@ ruff==0.17.6
 - **Soluzione adottata**: Impostato `testpaths = ["tests"]` in `pyproject.toml`, aggiunti i percorsi `booster_k1_interfaces` e `booster_k1_control` in `.vscode/settings.json` e creata la suite [`tests/test_codebase_integrity.py`](../tests/test_codebase_integrity.py).
 
 **Codice precedente (`pyproject.toml` + `.vscode/settings.json`):**
+
 ```toml
 [tool.pytest.ini_options]
 testpaths = ["src/booster_k1_control/test"]
 ```
+
 ```json
     "python.analysis.extraPaths": [
         "/opt/ros/lyrical/lib/python3.14/site-packages"
@@ -631,10 +667,12 @@ testpaths = ["src/booster_k1_control/test"]
 ```
 
 **Codice finale corretto (`pyproject.toml` + `.vscode/settings.json`):**
+
 ```toml
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 ```
+
 ```json
     "python.analysis.extraPaths": [
         "/opt/ros/lyrical/lib/python3.14/site-packages",
@@ -654,6 +692,7 @@ testpaths = ["tests"]
 - **Soluzione adottata**: Aggiunte le costanti `BACKEND_RL_ONNX` e `BACKEND_PINOCCHIO_PD` in `BrainCommand.msg`, `ActuationMiddle.msg` e `RobotSensors.msg`, e rimosso il campo ridondante `string[22] joint_names` da `RobotSensors.msg`.
 
 **Codice precedente (`RobotSensors.msg`):**
+
 ```text
 uint8 NUM_JOINTS=22
 
@@ -667,6 +706,7 @@ float64[22] joint_effort
 ```
 
 **Codice finale corretto (`RobotSensors.msg` + `BrainCommand.msg` / `ActuationMiddle.msg`):**
+
 ```text
 uint8 NUM_JOINTS=22
 
@@ -692,6 +732,7 @@ float64[22] joint_effort
 - **Soluzione adottata**: Allineati tutti i riferimenti alle versioni reali (`Gazebo Sim 10.5.0`), al commit baseline (`beb6f62`), agli script esistenti (`scripts/bootstrap.sh`, `scripts/export_k1_onnx.py`), e alle modifiche introdotte con i bugfix (`spawn_z=0.555`, `/booster_k1/odom`, `RobotSensors.msg`, `cm_params_files.yaml`).
 
 **Codice precedente (`PLAN.md` L7, L77, L94 + `PROGRES.md` L10, L13):**
+
 ```markdown
 <!-- PLAN.md -->
 ... **Gazebo Sim 10.7.0** ...
@@ -704,6 +745,7 @@ float64[22] joint_effort
 ```
 
 **Codice finale corretto (`PLAN.md` + `PROGRES.md`):**
+
 ```markdown
 <!-- PLAN.md -->
 ... **Gazebo Sim 10.5.0** ...

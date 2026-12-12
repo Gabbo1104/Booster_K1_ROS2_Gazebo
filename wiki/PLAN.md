@@ -73,10 +73,12 @@ flowchart TB
 ## 4. Struttura dei 4 Pacchetti ROS 2 (`src/`) & Fix `architecture.md`
 
 ### Fix Documentazione & Setup
+
 - **`architecture.md`**: sostituzione `:::mermaid ... :::` $\to$ ```` ```mermaid ... ``` ````, rimozione spazi anomali nelle frecce, correzione `"Middle layer"`, aggiornamento `CoppeliaSim` $\to$ `GazeboSim`, oltre alla pulizia dell'estensione VS Code deprecata `bierner.markdown-mermaid` (conflitto con il renderer nativo di VS Code `1.148`).
 - **`scripts/bootstrap.sh`**, **`scripts/export_k1_onnx.py`**, **`pyproject.toml`**, **`requirements.txt`**.
 
 ### Pacchetto 1: `src/booster_k1_interfaces` (`ament_cmake`)
+
 - `msg/Goal.msg`: modalità (`stand`, `walk_vel`, `goto_pose`, `track_target`, `wave`, `kinematic_pose`, `estop`), backend (`rl_onnx` | `pinocchio_pd`), velocità/posa target, angoli testa e target braccia.
 - `msg/BrainCommand.msg`: intento comportamentale generato dal `Brain` verso il `Perceptor`.
 - `msg/Percepts.msg`: posa stimata `(x, y, yaw)`, assetto `(roll, pitch, yaw)`, altezza CoM, `is_fallen`, coordinate 3D `(X, Y, Z)` del target visivo e distanze minime ostacoli da depth map.
@@ -84,11 +86,13 @@ flowchart TB
 - `msg/RobotSensors.msg`: stato dei 22 giunti (`pos`, `vel`, `effort`), IMU (`quat`, `gyro`, `accel`), odometria e frequenza del loop.
 
 ### Pacchetto 2: `src/booster_k1_description` (`ament_cmake`)
+
 - `urdf/K1_22dof.urdf`, `urdf/K1_locomotion.urdf`, `mjcf/K1_22dof.xml`, `mjcf/K1_22dof_parallel.xml` e `meshes/*.STL` ufficiali da `BoosterRobotics/booster_assets`.
 - `urdf/k1_22dof_gazebo.urdf.xacro`: path `package://booster_k1_description/meshes/...`, suole piedi semplificate a primitive `<box>` ($\mu_1=\mu_2=1.0$), plugin `<ros2_control>` (`GazeboSimSystem`) in modalità `effort`, IMU a 500 Hz su `trunk` e camera `rgbd_camera` (320×240 @ 30 Hz, FOV $105^\circ$) su `aahead_pitch_link`.
 - `config/ros2_controllers.yaml`: `joint_state_broadcaster` + `joint_effort_controller` (`ForwardCommandController`) a 500 Hz.
 
 ### Pacchetto 3: `src/booster_k1_sim` (`ament_cmake`)
+
 - `worlds/k1_arena.sdf`: arena leggera ottimizzata per Intel UHD 620 con sfera target colorata e ostacoli di test.
 - `config/ros_gz_bridge.yaml` & `config/fastdds_shm.xml`: bridge C++ Gazebo $\leftrightarrow$ ROS 2 e profilo FastDDS Shared Memory.
 - `launch/bringup.launch.py`: avvio unificato con argomenti `headless:=true|false`, `controller:=rl_onnx|pinocchio_pd`, `web_port:=8080` e spawn del Booster K1 a $z = 0.555\text{ m}$.

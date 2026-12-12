@@ -37,6 +37,7 @@ class SimRobNode(Node):
         self._init_cmd_applied: bool = False
         self._received_middle_cmd: bool = False
         self._total_joint_steps: int = 0
+        self._first_joint_sim_time: float | None = None
 
         # Stato locale salvato per comporre il messaggio RobotSensors verso Perceptor
         self._has_joints: bool = False
@@ -133,11 +134,23 @@ class SimRobNode(Node):
 
         self._agent.update_joints(q, dq, effort)
         self._total_joint_steps += 1
+        stamp_sec = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        sim_time = stamp_sec if stamp_sec > 0.0 else None
+        if sim_time is not None and (
+            self._first_joint_sim_time is None or sim_time < self._first_joint_sim_time
+        ):
+            self._first_joint_sim_time = sim_time
+
+        settled = (
+            (sim_time - self._first_joint_sim_time) >= 1.0
+            if (sim_time is not None and self._first_joint_sim_time is not None)
+            else (self._total_joint_steps >= 500)
+        )
         if (
             self._init_cmd is not None
             and not self._init_cmd_applied
             and not self._received_middle_cmd
-            and self._total_joint_steps == 500
+            and settled
         ):
             vx, vy, wz, head_yaw, head_pitch = self._init_cmd
             self._agent.set_command(
@@ -152,7 +165,7 @@ class SimRobNode(Node):
                 f"Comando iniziale applicato (vx={vx:.2f}, vy={vy:.2f}, wz={wz:.2f}, "
                 f"head=({head_yaw:.2f}, {head_pitch:.2f}))"
             )
-        torques = self._agent.step()
+        torques = self._agent.step(sim_time=sim_time)
 
         out_msg = Float64MultiArray()
         out_msg.data = torques.astype(np.float64)
