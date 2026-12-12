@@ -98,3 +98,41 @@ def test_no_hardcoded_booster_k1_topics():
     for path in files_to_check:
         content = path.read_text(encoding="utf-8")
         assert "/booster_k1/" not in content, f"Found '/booster_k1/' topic in {path}"
+
+
+def test_gazebo_xacro_rotor_armature_and_valid_inertias():
+    """Verifica massa totale, disuguaglianza triangolare 3D e inerzie rotori in Gazebo Xacro."""
+    xacro_path = ROOT_DIR / "src" / "booster_k1_description" / "urdf" / "k1_22dof_gazebo.urdf.xacro"
+    root = ET.parse(xacro_path).getroot()
+
+    total_mass = 0.0
+    link_inertias: dict[str, tuple[float, float, float]] = {}
+
+    for link in root.findall("link"):
+        inertial = link.find("inertial")
+        if inertial is None:
+            continue
+        mass_elem = inertial.find("mass")
+        inertia_elem = inertial.find("inertia")
+        assert mass_elem is not None and inertia_elem is not None
+        total_mass += float(mass_elem.attrib["value"])
+
+        ixx = float(inertia_elem.attrib["ixx"])
+        iyy = float(inertia_elem.attrib["iyy"])
+        izz = float(inertia_elem.attrib["izz"])
+        ixy = float(inertia_elem.attrib["ixy"])
+        ixz = float(inertia_elem.attrib["ixz"])
+        iyz = float(inertia_elem.attrib["iyz"])
+        tensor = np.array([[ixx, ixy, ixz], [ixy, iyy, iyz], [ixz, iyz, izz]], dtype=np.float64)
+        eigs = np.sort(np.linalg.eigvalsh(tensor))
+        assert eigs[0] > 0.0, f"Non-positive inertia eigenvalue on {link.attrib['name']}: {eigs}"
+        assert eigs[0] + eigs[1] > eigs[2], (
+            f"Triangle inequality failed on {link.attrib['name']}: {eigs}"
+        )
+        link_inertias[link.attrib["name"]] = (ixx, iyy, izz)
+
+    assert np.isclose(total_mass, 19.666, atol=1e-3)
+    for side in ("left", "right"):
+        assert link_inertias[f"{side}_knee_pitch_link"][1] > 0.04
+        assert link_inertias[f"{side}_ankle_roll_link"][0] > 0.03
+        assert link_inertias[f"{side}_ankle_roll_link"][1] > 0.03

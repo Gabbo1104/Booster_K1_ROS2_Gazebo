@@ -47,7 +47,7 @@
     <inertial>
       <origin xyz="-0.00069503 -0.00038527 0.031688" rpy="0 0 0" />
       <mass value="0.30" />
-      <inertia ixx="0.000429" ixy="-0.000002" ixz="-0.000006" iyy="0.000421" iyz="-0.000005" izz="0.000126" />
+      <inertia ixx="0.001729" ixy="-0.000002" ixz="-0.000006" iyy="0.001721" iyz="-0.000005" izz="0.002126" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -76,7 +76,7 @@
     <inertial>
       <origin xyz="0.011042 -0.00092871 0.080698" rpy="0 0 0" />
       <mass value="0.70" />
-      <inertia ixx="0.005927" ixy="-0.000012" ixz="0.000664" iyy="0.005776" iyz="-0.000033" izz="0.001807" />
+      <inertia ixx="0.007227" ixy="-0.000012" ixz="0.000664" iyy="0.007776" iyz="-0.000033" izz="0.003107" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -157,7 +157,7 @@
     <inertial>
       <origin xyz="-0.0003979 0.072617 -0.00066218" rpy="0 0 0" />
       <mass value="0.80" />
-      <inertia ixx="0.006069" ixy="-0.000017" ixz="-0.000001" iyy="0.000387" iyz="-0.000079" izz="0.006067" />
+      <inertia ixx="0.006719" ixy="-0.000017" ixz="-0.000001" iyy="0.001387" iyz="-0.000079" izz="0.006717" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -186,7 +186,7 @@
     <inertial>
       <origin xyz="-0.0015751 0.084637 0.0087033" rpy="0 0 0" />
       <mass value="0.19" />
-      <inertia ixx="0.002056" ixy="-0.000007" ixz="-0.000002" iyy="0.000082" iyz="0.000031" izz="0.002029" />
+      <inertia ixx="0.002706" ixy="-0.000007" ixz="-0.000002" iyy="0.000732" iyz="0.000031" izz="0.003029" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -267,7 +267,7 @@
     <inertial>
       <origin xyz="-0.00039919 -0.072601 -0.00065629" rpy="0 0 0" />
       <mass value="0.80" />
-      <inertia ixx="0.006070" ixy="0.000017" ixz="-0.000001" iyy="0.000388" iyz="0.000079" izz="0.006068" />
+      <inertia ixx="0.006720" ixy="0.000017" ixz="-0.000001" iyy="0.001388" iyz="0.000079" izz="0.006718" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -296,7 +296,7 @@
     <inertial>
       <origin xyz="-0.0015177 -0.084536 0.0086733" rpy="0 0 0" />
       <mass value="0.19" />
-      <inertia ixx="0.002056" ixy="0.000005" ixz="-0.000002" iyy="0.000082" iyz="-0.000031" izz="0.002030" />
+      <inertia ixx="0.002706" ixy="0.000005" ixz="-0.000002" iyy="0.000732" iyz="-0.000031" izz="0.003030" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -406,7 +406,7 @@
     <inertial>
       <origin xyz="-0.00081083 0.0031459 -0.10922" rpy="0 0 0" />
       <mass value="1.50" />
-      <inertia ixx="0.023681" ixy="0.000035" ixz="0.000222" iyy="0.023670" iyz="-0.000105" izz="0.001240" />
+      <inertia ixx="0.043681" ixy="0.000035" ixz="0.000222" iyy="0.055670" iyz="-0.000105" izz="0.021240" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -441,7 +441,7 @@
     <inertial>
       <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
       <mass value="0.039" />
-      <inertia ixx="0.000002" ixy="0.000000" ixz="0.000000" iyy="0.000004" iyz="0.000000" izz="0.000004" />
+      <inertia ixx="0.006502" ixy="0.000000" ixz="0.000000" iyy="0.010004" iyz="0.000000" izz="0.006504" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -458,13 +458,13 @@
     <child link="left_ankle_pitch_link" />
     <axis xyz="0 1 0" />
     <limit lower="-0.87" upper="0.345" effort="38.3" velocity="17.59" />
-    <dynamics damping="1.5" friction="0.01" />
+    <dynamics damping="1.0" friction="0.01" />
   </joint>
   <link name="left_ankle_roll_link">
     <inertial>
       <origin xyz="0.011662 0.000244 -0.014364" rpy="0 0 0" />
       <mass value="0.494" />
-      <inertia ixx="0.000261" ixy="0.0000003" ixz="-0.000115" iyy="0.001170" iyz="-0.0000002" izz="0.001213" />
+      <inertia ixx="0.048261" ixy="0.0000003" ixz="-0.000115" iyy="0.041170" iyz="-0.0000002" izz="0.019213" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -487,7 +487,7 @@
     <child link="left_ankle_roll_link" />
     <axis xyz="1 0 0" />
     <limit lower="-0.345" upper="0.345" effort="38.3" velocity="17.59" />
-    <dynamics damping="1.5" friction="0.01" />
+    <dynamics damping="1.0" friction="0.01" />
   </joint>
   <link name="right_hip_pitch_link">
     <inertial>
@@ -574,7 +574,7 @@
     <inertial>
       <origin xyz="-0.000805 -0.003146 -0.109215" rpy="0 0 0" />
       <mass value="1.50" />
-      <inertia ixx="0.023681" ixy="-0.000035" ixz="0.000221" iyy="0.023670" iyz="0.000105" izz="0.001240" />
+      <inertia ixx="0.043681" ixy="-0.000035" ixz="0.000221" iyy="0.055670" iyz="0.000105" izz="0.021240" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -609,7 +609,7 @@
     <inertial>
       <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
       <mass value="0.039" />
-      <inertia ixx="0.000002" ixy="0.000000" ixz="0.000000" iyy="0.000004" iyz="0.000000" izz="0.000004" />
+      <inertia ixx="0.006502" ixy="0.000000" ixz="0.000000" iyy="0.010004" iyz="0.000000" izz="0.006504" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -626,13 +626,13 @@
     <child link="right_ankle_pitch_link" />
     <axis xyz="0 1 0" />
     <limit lower="-0.87" upper="0.345" effort="38.3" velocity="17.59" />
-    <dynamics damping="1.5" friction="0.01" />
+    <dynamics damping="1.0" friction="0.01" />
   </joint>
   <link name="right_ankle_roll_link">
     <inertial>
       <origin xyz="0.011662 -0.000244 -0.014364" rpy="0 0 0" />
       <mass value="0.494" />
-      <inertia ixx="0.000261" ixy="-0.0000003" ixz="-0.000115" iyy="0.001170" iyz="0.0000002" izz="0.001213" />
+      <inertia ixx="0.048261" ixy="-0.0000003" ixz="-0.000115" iyy="0.041170" iyz="0.0000002" izz="0.019213" />
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -655,7 +655,7 @@
     <child link="right_ankle_roll_link" />
     <axis xyz="1 0 0" />
     <limit lower="-0.345" upper="0.345" effort="38.3" velocity="17.59" />
-    <dynamics damping="1.5" friction="0.01" />
+    <dynamics damping="1.0" friction="0.01" />
   </joint>
   <link name="head_realsense_rgb_link" />
   <joint name="head_realsense_rgb_joint" type="fixed">

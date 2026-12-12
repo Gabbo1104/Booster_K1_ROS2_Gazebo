@@ -130,3 +130,24 @@ def test_heading_hold_corrects_yaw_drift() -> None:
     # Slot 8 dell'ultimo frame di osservazione contiene wz_cmd
     wz_obs = float(agent._obs_history[-1, 8])
     assert wz_obs < -0.2
+
+
+def test_rl_sim_time_scheduling_handles_dropped_packets() -> None:
+    """Con pacchetti diradati (200 Hz invece di 500 Hz), la policy gira comunque a 50 Hz sim."""
+    agent = RobotAgent(use_rl=True)
+    agent.update_joints(DEFAULT_JOINT_POS.copy(), np.zeros(22, dtype=np.float32))
+    agent.update_imu((0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 0.0))
+    agent.set_command(vx=0.4)
+
+    policy_updates = 0
+    prev_last_action = agent._last_action.copy()
+    # Simula 0.10 s a 200 Hz (dt = 0.005 s, come se depth=1 scartasse pacchetti sotto carico GUI)
+    for k in range(20):
+        t_sim = 1.0 + k * 0.005
+        agent.step(sim_time=t_sim)
+        if not np.array_equal(agent._last_action, prev_last_action):
+            policy_updates += 1
+            prev_last_action = agent._last_action.copy()
+
+    # In 0.10 s (t = 1.000, 1.020, 1.040, 1.060, 1.080) la policy deve aggiornarsi 5 volte (50 Hz)
+    assert policy_updates == 5

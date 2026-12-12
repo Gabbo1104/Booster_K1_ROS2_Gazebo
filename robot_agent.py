@@ -233,6 +233,10 @@ EFFORT_LIMIT = np.array(
 # 3. Parametri della policy RL K1LocomotionPolicyCfg e limiti VelocityCommandCfg
 # ==============================================================================
 
+# Passo nominale del loop di controllo PD (500 Hz -> 0.002 s): usato insieme a
+# ``decimation`` (default 10) per schedulare la policy RL a 50 Hz in tempo di simulazione.
+CONTROL_DT: float = 0.002
+
 # Dimensione di un singolo frame di osservazione (69 float):
 #   3 (gyro) + 3 (proj_gravity) + 3 (cmd_vel) + 20 (q - q_def) + 20 (dq * 0.1) + 20 (last_action)
 OBS_DIM: int = 69
@@ -396,8 +400,9 @@ class RobotAgent:
 
     def reset(self) -> None:
         """Riporta sensori, comandi, target e storia RL allo stato iniziale sicuro."""
-        # Contatore dei passi a 500 Hz (determina quando scatta la decimazione a 50 Hz).
+        # Contatore passi a 500 Hz e ultimo sim_time in cui e' stata eseguita la policy RL.
         self._step_count: int = 0
+        self._last_policy_sim_time: float | None = None
 
         # Stato dei 22 giunti nell'ordine CANONICAL_JOINTS.
         # ``_has_joints`` resta False finche' Gazebo non invia il primo /joint_states.
@@ -613,8 +618,15 @@ class RobotAgent:
         # Aggiorna solo braccia e gambe (indici 2..21), lasciando 0 e 1 alla testa.
         self._q_target[2:] = self._filtered_q_target[2:]
 
-    def step(self) -> np.ndarray:
+    def step(self, sim_time: float | None = None) -> np.ndarray:
         """Esegue un passo di controllo a 500 Hz e restituisce le 22 coppie [Nm].
+
+        Args:
+            sim_time: Timestamp corrente della simulazione [s] (es. da ``JointState.header.stamp``).
+                Se fornito (> 0), la policy RL viene eseguita esattamente ogni
+                ``decimation * CONTROL_DT`` secondi di simulazione anche se QoS ``depth=1``
+                scarta qualche pacchetto ``/joint_states`` sotto carico grafico.
+                Se ``None`` o ``<= 0``, usa il contatore discreto ``_step_count % _decimation``.
 
         Sicurezza: se ``_emergency_stop`` e' attivo, il robot e' caduto oppure non
         e' ancora arrivato alcun ``/joint_states``, restituisce subito 22 zeri.
@@ -627,8 +639,18 @@ class RobotAgent:
         self._q_target[1] = self._head_target[1]
 
         # Quando use_rl=True, aggiorna i target di braccia e gambe ogni decimation cicli (50 Hz).
-        if self._use_rl and (self._step_count % self._decimation == 0):
-            self._update_policy_target()
+        if self._use_rl:
+            if sim_time is not None and sim_time > 0.0:
+                policy_dt = self._decimation * CONTROL_DT
+                if (
+                    self._last_policy_sim_time is None
+                    or sim_time < self._last_policy_sim_time
+                    or (sim_time - self._last_policy_sim_time) >= (policy_dt - 1e-4)
+                ):
+                    self._update_policy_target()
+                    self._last_policy_sim_time = sim_time
+            elif self._step_count % self._decimation == 0:
+                self._update_policy_target()
 
         self._step_count += 1
         # A ogni ciclo (500 Hz) calcola le coppie di inseguimento tramite kernel Numba.
