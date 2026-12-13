@@ -118,6 +118,7 @@ flowchart TB
 ## 5. Gestione Versioni Git & Preparazione GitHub
 
 Il repository è collegato a GitHub (`Gabbo1104/Booster_K1_ROS2_Gazebo`) con `main` come branch principale e GitHub Actions CI attiva su ogni Pull Request:
+
 - **`.gitignore`**: esclude `.venv/`, `build/`, `install/`, `log/`, `__pycache__/`, `.pytest_cache/`, bag ROS 2 (`*.db3`, `*.mcap`) e file temporanei per mantenere il repository leggero.
 - **Strategia Commit & PR**: branch dedicati (`feat/...`, `fix/...`, `refactor/...`) con commit atomici e merge su `main` tramite Pull Request dopo il passaggio di `ruff` e `pytest`.
 

@@ -10,6 +10,7 @@ Qui trovi **tutto quello che è già stato fatto finora** e **tutto quello che d
 > - [`GUIDA_ARCHITETTURA_E_NODI.md`](./GUIDA_ARCHITETTURA_E_NODI.md) — Guida pratica a topic ROS 2, ruolo dei 4 file Python e piano incrementale.
 > - [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md) — Mappa viva con grafici Mermaid di metodi, chiamate Python e topic ROS 2.
 > - [`RISOLUZIONE_BUG.md`](./RISOLUZIONE_BUG.md) — Riepilogo dei 13 bug risolti nelle Fasi 0–3.
+> - [`RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md`](./RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md) — Riepilogo Prima/Dopo dei 9 bug risolti su `perceptor.py`, `sim_rob.py` e `robot_agent.py`.
 
 ---
 
@@ -18,9 +19,10 @@ Qui trovi **tutto quello che è già stato fatto finora** e **tutto quello che d
 L'obiettivo è programmare il robot umanoide bipede **Booster K1 (22 DoF)** dentro **Gazebo Sim 10** usando **ROS 2 Lyrical** e **Python 3.14**, scegliendo librerie con backend C++/Rust/LLVM per mantenere alte prestazioni e un Real-Time Factor elevato anche su CPU laptop e GPU integrata (senza GPU NVIDIA dedicata).
 
 L'architettura software segue i 3 livelli definiti in [`architecture.md`](./architecture.md):
+
 1. **`Controller`** (`UserInterface` Web FastAPI/WebSocket + `Brain` con Behavior Tree `py_trees`)
-2. **`Middle layer`** (`Perceptor` con visione RGB-D OpenCV + stima stato / profilazione moto)
-3. **`SIM_ROB`** (`RobotBody` a 500 Hz con controllo ibrido selezionabile — policy RL ufficiale in ONNX Runtime o cinematica/controllo analitico Pinocchio + loop PD Numba — collegato a **Gazebo Sim 10**)
+2. **`Middle layer`** (`Perceptor` con percezione RGB-D 3D + stima stato / profilazione moto)
+3. **`SIM_ROB`** (`RobotBody` a 500 Hz con controllo ibrido selezionabile — policy RL ufficiale in ONNX Runtime o cinematica/controllo analitico + loop PD Numba — collegato a **Gazebo Sim 10**)
 
 ---
 
@@ -31,6 +33,7 @@ Lo stato aggiornato di tutte le fasi è tracciato in [`PROGRES.md`](./PROGRES.md
 ### A. Stack Python 3.14 ad alte prestazioni (`requirements.txt` & `pyproject.toml`)
 
 Tutte le librerie core sono state scelte e verificate insieme a **ROS 2 Lyrical** (`rclpy`, `cv_bridge`, `cv2 4.10.0`):
+
 - **Gestione pacchetti & venv**: `uv`
 - **Inferenza RL locomozione**: `onnxruntime==1.32.0` (`CPUExecutionProvider`) + `onnx==1.23.2`
 - **Cinematica e dinamica robot**: `pin==4.1.0` (**Pinocchio 4.1.0**)
@@ -42,6 +45,7 @@ Tutte le librerie core sono state scelte e verificate insieme a **ROS 2 Lyrical*
 ### B. Modello Ufficiale Booster K1 (22 DoF) scaricato
 
 Da `BoosterRobotics/booster_assets` sono già presenti nel repository:
+
 - `src/booster_k1_description/urdf/K1_22dof.urdf` e `K1_locomotion.urdf`
 - `src/booster_k1_description/mjcf/K1_22dof.xml` e `K1_22dof_parallel.xml`
 - Tutte le **52 mesh `.STL`** in `src/booster_k1_description/meshes/` (tutte le 24 mesh referenziate da `K1_22dof.urdf` sono verificate presenti)
@@ -50,6 +54,7 @@ Da `BoosterRobotics/booster_assets` sono già presenti nel repository:
 ### C. Policy di camminata ufficiale esportata e validata in ONNX
 
 Da `BoosterRobotics/booster_deploy` è stata scaricata la policy ufficiale `k1_walk.pt` e convertita in **ONNX** tramite [`scripts/export_k1_onnx.py`](../scripts/export_k1_onnx.py) (così a runtime non serve installare PyTorch in `.venv`):
+
 - `src/booster_k1_control/models/k1_walk.pt` (originale TorchScript, 2.1 MB)
 - `src/booster_k1_control/models/k1_walk.onnx` (modello esportato, 2.0 MB, `obs: [1, 690] -> actions: [1, 20]`)
 - `src/booster_k1_control/models/LICENSE_booster_deploy`
@@ -134,6 +139,7 @@ set -gx ROS_AUTOMATIC_DISCOVERY_RANGE LOCALHOST
 ### 5. Workflow Git per lavorare insieme senza conflitti
 
 Usiamo **GitHub Flow** (semplice e pulito):
+
 1. **`main` resta sempre pulito e funzionante** (non fare push diretti di codice non testato su `main`).
 2. **Prima di iniziare una modifica**, aggiornati e crea un branch dedicato:
 
@@ -158,11 +164,12 @@ Usiamo **GitHub Flow** (semplice e pulito):
 ## 4. Cosa c'è ancora da fare (Prossime Fasi)
 
 Tutte le fasi dettagliate sono in [`PLAN.md`](./PLAN.md) e tracciate in [`PROGRES.md`](./PROGRES.md):
+
 - ~~**Fase 2**: Fix `architecture.md`, creazione messaggi `booster_k1_interfaces` e `booster_k1_description`~~ *(Completata — spiegata nei minimi dettagli nella Sezione 5 qui sotto)*.
 - ~~**Fase 3**: Pacchetto `booster_k1_sim` (mondo `k1_arena.sdf`, bridge C++, FastDDS SHM, `bringup.launch.py`)~~ *(Completata — spiegata nei minimi dettagli nella Sezione 6 qui sotto)*.
-- **Fase 4**: ~~Layer `SIM_ROB` ([`robot_agent.py`](../robot_agent.py) + [`sim_rob.py`](../sim_rob.py))~~ *(Completata — **Passo 1** postura eretta PD e **Passo 2** camminata RL `k1_walk.onnx` verificati in Gazebo Sim 10, spiegati nella Sezione 7)*.
-- **Fase 5**: `Middle layer` (`Perceptor`: OpenCV RGB-D, `state_estimator`, `perceptor_node`).
-- **Fase 6**: `Controller` (`Brain` con `py_trees`, Dashboard Web FastAPI/WebSocket `UserInterface` + script esempio).
+- ~~**Fase 4**: Layer `SIM_ROB` ([`robot_agent.py`](../robot_agent.py) + [`sim_rob.py`](../sim_rob.py))~~ *(Completata — **Passo 1** postura eretta PD e **Passo 2** camminata RL `k1_walk.onnx` verificati in Gazebo Sim 10, spiegati nella Sezione 7)*.
+- ~~**Fase 5**: `Middle layer` ([`perceptor.py`](../perceptor.py))~~ *(Completata — **Passo 3** percezione depth 3D, sicurezza anticollisione, watchdog e CLI verificati in Gazebo Sim 10, spiegati nella Sezione 8)*.
+- **Fase 6**: `Controller` ([`brain.py`](../brain.py) con logica `sense -> plan -> act` / `py_trees`, eventuale Dashboard Web FastAPI/WebSocket `UserInterface`).
 - **Fase 7**: Build completo `colcon`, test `pytest` e verifica end-to-end in Gazebo Sim 10.
 
 ---
@@ -312,7 +319,7 @@ Per procedere in modo graduale e leggibile, tutta la documentazione di progetto 
 
 ### 7.2 Test aggiunti, taratura Sim2Sim DART e come lanciare controllore + Gazebo
 
-- **Suite test**: [`tests/test_robot_agent.py`](../tests/test_robot_agent.py) (8 unit test su PD, sicurezza, inferenza ONNX, *Heading Hold* e scheduling su `sim_time`), [`tests/test_sim_rob.py`](../tests/test_sim_rob.py) (2 test di integrazione ROS 2 su riordino giunti, `emergency_stop`, `RobotSensors` e namespace custom) e [`tests/test_codebase_integrity.py`](../tests/test_codebase_integrity.py) (verifica anche inerzie e massa totale di `k1_22dof_gazebo.urdf.xacro`): **`17 passed`** con ROS 2 attivo (**`15 passed, 1 skipped`** senza ROS 2).
+- **Suite test**: [`tests/test_robot_agent.py`](../tests/test_robot_agent.py) (unit test su PD, sicurezza, inferenza ONNX, *Heading Hold* in accelerazione/frenata, scheduling su `sim_time`, switching backend e braccia/IK), [`tests/test_sim_rob.py`](../tests/test_sim_rob.py) (test ROS 2 su riordino giunti >22, `emergency_stop`, `RobotSensors`, forwarding e watchdog), [`tests/test_perceptor.py`](../tests/test_perceptor.py) (test depth 3D, `16UC1`, freno istantaneo e watchdog) e [`tests/test_codebase_integrity.py`](../tests/test_codebase_integrity.py): **`24 passed`** con ROS 2 attivo (**`18 passed, 2 skipped`** senza ROS 2).
 
 > [!NOTE]
 > **Passo 2 completato e verificato in Gazebo Sim 10**:
@@ -329,5 +336,26 @@ Per procedere in modo graduale e leggibile, tutta la documentazione di progetto 
   python sim_rob.py --vx 0.4
 
   # Terminale 2: simulatore Gazebo Sim 10
+  ros2 launch booster_k1_sim bringup.launch.py
+  ```
+
+---
+
+## 8. Spiegazione Dettagliata della Fase 5 — Passo 3 (`perceptor.py` + Bugfix Controllo)
+
+Nella **Fase 5** è stato implementato il livello intermedio [`perceptor.py`](../perceptor.py) ed è stato eseguito un audit completo sullo stack `perceptor.py` / `sim_rob.py` / `robot_agent.py` (documentato in [`RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md`](./RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md)):
+
+- **Percezione depth 3D robusta (`_calcolo_distanze_settori`)**: deproietta l'intera depth map (`32FC1` in m o `16UC1` in mm $\to$ m) nel frame `trunk`, compensando inclinazione testa (`head_yaw`, `head_pitch`) e assetto IMU (`roll`, `pitch`, `com_height`) per filtrare il pavimento (`0.10 <= z_world <= 1.30 m`) senza perdere muretti bassi né generare falsi ostacoli quando si guarda in basso, e proteggendo il corridoio spalle (`±0.22 m`).
+- **Sicurezza, timing e manipolazione**: filtro EMA seguito da freno immediato sotto `0.45 m`, frenata simmetrica su `vy` e `head_yaw`, blocco in caso di depth assente/scaduta (`1.0 s`), watchdog `0.5 s` su `/robot/commands` e `/robot/actuation_middle`, `use_sim_time`, shutdown pulito su `SIGINT`/`SIGTERM` e supporto completo a `controller_backend`, `com_height_offset`, braccia e CLIK mano destra.
+- **Prova completa `SIM_ROB + Perceptor + Gazebo` (3 terminali)** (in ogni terminale caricare prima `source /opt/ros/lyrical/setup.bash`, `source install/setup.bash`, `export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`):
+
+  ```bash
+  # Terminale 1: nodo SIM_ROB in ascolto di /robot/actuation_middle
+  .venv/bin/python sim_rob.py
+
+  # Terminale 2: Middle layer Perceptor con comando CLI diretto (senza brain.py)
+  .venv/bin/python perceptor.py --vx 0.4
+
+  # Terminale 3: simulatore Gazebo Sim 10
   ros2 launch booster_k1_sim bringup.launch.py
   ```

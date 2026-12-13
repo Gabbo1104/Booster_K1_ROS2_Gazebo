@@ -11,7 +11,16 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from robot_agent import DEFAULT_JOINT_POS, EFFORT_LIMIT, RobotAgent  # noqa: E402
+from robot_agent import (  # noqa: E402
+    DEFAULT_JOINT_POS,
+    EFFORT_LIMIT,
+    HEAD_PITCH_MAX,
+    HEAD_PITCH_MIN,
+    HEAD_YAW_MAX,
+    RobotAgent,
+    _projected_gravity_from_xyzw,
+    _right_hand_fk,
+)
 
 
 def test_zero_torques_before_first_joint_update() -> None:
@@ -151,3 +160,88 @@ def test_rl_sim_time_scheduling_handles_dropped_packets() -> None:
 
     # In 0.10 s (t = 1.000, 1.020, 1.040, 1.060, 1.080) la policy deve aggiornarsi 5 volte (50 Hz)
     assert policy_updates == 5
+
+
+def test_imu_quaternion_guards_and_normalization() -> None:
+    """Quaternioni NaN/zero sono ignorati e i non unitari sono normalizzati."""
+    g_zero = _projected_gravity_from_xyzw(0.0, 0.0, 0.0, 0.0)
+    assert np.allclose(g_zero, [0.0, 0.0, -1.0])
+    g_nan = _projected_gravity_from_xyzw(float("nan"), 0.0, 0.0, 1.0)
+    assert np.allclose(g_nan, [0.0, 0.0, -1.0])
+
+    agent = RobotAgent()
+    agent.update_imu((0.0, 0.0, 0.0, 5.0), (0.1, 0.2, 0.3))
+    assert np.allclose(agent._proj_gravity, [0.0, 0.0, -1.0], atol=1e-5)
+    assert np.isclose(agent._yaw, 0.0, atol=1e-5)
+
+    # Un quaternione corrotto dopo uno valido non deve sporcare lo stato precedente
+    agent.update_imu((0.0, 0.0, 0.0, float("nan")), (9.0, 9.0, 9.0))
+    assert np.all(np.isfinite(agent._proj_gravity))
+    assert np.isclose(agent._gyro[0], 0.1, atol=1e-5)
+
+
+def test_head_clamping_rl_reset_after_estop_and_heading_hold_braking() -> None:
+    """Verifica clip testa URDF, reset memoria RL su estop e Heading Hold in frenata."""
+    agent = RobotAgent(use_rl=True)
+    agent.update_joints(DEFAULT_JOINT_POS.copy(), np.zeros(22, dtype=np.float32))
+    agent.update_imu((0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 0.0))
+
+    # 1. Clamping testa ai limiti URDF
+    agent.set_command(head_yaw=5.0, head_pitch=-5.0)
+    assert np.isclose(agent._head_target[0], HEAD_YAW_MAX)
+    assert np.isclose(agent._head_target[1], HEAD_PITCH_MIN)
+    agent.set_command(head_pitch=5.0)
+    assert np.isclose(agent._head_target[1], HEAD_PITCH_MAX)
+
+    # 2. Avvia camminata dritta e verifica Heading Hold anche con vx_des=0 durante decelerazione
+    agent.set_command(vx=0.4, wz=0.0)
+    for _ in range(agent._decimation * 5):
+        agent.step()
+    assert agent._cmd_vel_filtered[0] > 0.05
+
+    # Deriva a sinistra mentre chiediamo arresto (vx=0): il corpo deve ancora correggere rotta
+    half_yaw = 0.1
+    agent.update_imu((0.0, 0.0, float(np.sin(half_yaw)), float(np.cos(half_yaw))), (0.0, 0.0, 0.0))
+    agent.set_command(vx=0.0, wz=0.0)
+    for _ in range(agent._decimation):
+        agent.step()
+    assert float(agent._obs_history[-1, 8]) < -0.2
+
+    # 3. Emergency stop azzera anche la memoria e la rampa RL
+    agent.set_command(emergency_stop=True)
+    tau = agent.step()
+    assert np.all(tau == 0.0)
+    assert np.all(agent._cmd_vel_filtered == 0.0)
+    assert agent._history_initialized is False
+
+
+def test_backend_switching_com_offset_arms_and_right_hand_ik() -> None:
+    """Verifica switching backend, squat com_height_offset, braccia e IK mano destra."""
+    agent = RobotAgent(use_rl=True)
+    agent.update_joints(DEFAULT_JOINT_POS.copy(), np.zeros(22, dtype=np.float32))
+    agent.update_imu((0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 0.0))
+
+    # Passa a pinocchio_pd con abbassamento CoM e target espliciti braccio sx
+    agent.set_command(
+        controller_backend="pinocchio_pd",
+        com_height_offset=-0.05,
+        use_arm_joint_targets=True,
+        left_arm_q=[-0.4, -1.0, 0.2, -0.3],
+    )
+    agent.step()
+    assert agent.use_rl is False
+    # Ginocchio sinistro flesso di piu' rispetto a default (0.3 + 0.2 = 0.5 rad)
+    assert agent._q_target[13] > DEFAULT_JOINT_POS[13] + 0.15
+    assert np.isclose(agent._q_target[2], -0.4, atol=1e-4)
+
+    # Attiva IK cartesiana mano destra verso un punto raggiungibile nel frame trunk
+    target_xyz = (0.22, -0.20, 0.18)
+    agent.set_command(
+        controller_backend="pinocchio_pd",
+        use_arm_joint_targets=False,
+        use_right_hand_ik=True,
+        right_hand_target_body=target_xyz,
+    )
+    agent.step()
+    achieved = _right_hand_fk(agent._q_target[6:10])
+    assert float(np.linalg.norm(achieved - np.array(target_xyz))) < 0.015
