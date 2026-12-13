@@ -212,31 +212,25 @@ def _calcolo_distanze_settori(
 **Dopo (`perceptor.py`):**
 
 ```python
-            self._vx_filt = a * vx_des + (1.0 - a) * self._vx_filt
-            self._vy_filt = a * vy_des + (1.0 - a) * self._vy_filt
-            self._wz_filt = a * wz_des + (1.0 - a) * self._wz_filt
+self._vx_filt = a * vx_des + (1.0 - a) * self._vx_filt
+self._vy_filt = a * vy_des + (1.0 - a) * self._vy_filt
+self._wz_filt = a * wz_des + (1.0 - a) * self._wz_filt
 
-            if cmd.enable_obstacle_slowdown:
-                ...
-                scale_front = _calcolo_scala_ostacolo(self._dist_center)
-                head_scale = _calcolo_scala_ostacolo(
-                    0.85 - abs(self._head_yaw), stop_dist=0.0, slow_dist=0.50
-                )
-                if self._vx_filt > 0.0:
-                    vx_base = (
-                        min(max(0.0, vx_des), VX_APPROACH_CAP)
-                        if scale_front < 1.0
-                        else max(0.0, vx_des)
-                    )
-                    self._vx_filt = min(self._vx_filt, vx_base * scale_front * head_scale)
-                if self._vy_filt > 0.0:
-                    self._vy_filt = min(
-                        self._vy_filt, max(0.0, vy_des) * _calcolo_scala_ostacolo(self._dist_left)
-                    )
-                elif self._vy_filt < 0.0:
-                    self._vy_filt = max(
-                        self._vy_filt, min(0.0, vy_des) * _calcolo_scala_ostacolo(self._dist_right)
-                    )
+if cmd.enable_obstacle_slowdown:
+    ...
+    scale_front = _calcolo_scala_ostacolo(self._dist_center)
+    head_scale = _calcolo_scala_ostacolo(0.85 - abs(self._head_yaw), stop_dist=0.0, slow_dist=0.50)
+    if self._vx_filt > 0.0:
+        vx_base = min(max(0.0, vx_des), VX_APPROACH_CAP) if scale_front < 1.0 else max(0.0, vx_des)
+        self._vx_filt = min(self._vx_filt, vx_base * scale_front * head_scale)
+    if self._vy_filt > 0.0:
+        self._vy_filt = min(
+            self._vy_filt, max(0.0, vy_des) * _calcolo_scala_ostacolo(self._dist_left)
+        )
+    elif self._vy_filt < 0.0:
+        self._vy_filt = max(
+            self._vy_filt, min(0.0, vy_des) * _calcolo_scala_ostacolo(self._dist_right)
+        )
 ```
 
 ---
@@ -381,40 +375,54 @@ def _calcolo_distanze_settori(
 **Prima (`sim_rob.py`):**
 
 ```python
-        if not self._has_joints:
-            if tuple(msg.name) != CANONICAL_JOINTS:
-                self._joint_idx = np.array(
-                    [msg.name.index(name) for name in CANONICAL_JOINTS], dtype=np.int64
-                )
-        q = np.asarray(msg.position, dtype=np.float32)
-        dq = np.asarray(msg.velocity, dtype=np.float32) if len(msg.velocity) >= 22 else np.zeros(22, dtype=np.float32)
-        if self._joint_idx is not None:
-            q = q[self._joint_idx]
-            dq = dq[self._joint_idx]
+if not self._has_joints:
+    if tuple(msg.name) != CANONICAL_JOINTS:
+        self._joint_idx = np.array(
+            [msg.name.index(name) for name in CANONICAL_JOINTS], dtype=np.int64
+        )
+q = np.asarray(msg.position, dtype=np.float32)
+dq = (
+    np.asarray(msg.velocity, dtype=np.float32)
+    if len(msg.velocity) >= 22
+    else np.zeros(22, dtype=np.float32)
+)
+if self._joint_idx is not None:
+    q = q[self._joint_idx]
+    dq = dq[self._joint_idx]
 ```
 
 **Dopo (`sim_rob.py`):**
 
 ```python
-        n_msg = len(msg.position)
-        if n_msg < 22:
-            return
-        if msg.name:
-            names_tuple = tuple(msg.name)
-            if names_tuple != self._last_joint_names:
-                if names_tuple[:22] == CANONICAL_JOINTS and n_msg == 22:
-                    self._joint_idx = None
-                else:
-                    name_to_idx = {name: idx for idx, name in enumerate(names_tuple)}
-                    missing = [name for name in CANONICAL_JOINTS if name not in name_to_idx]
-                    if missing:
-                        ...
-                        return
-                    self._joint_idx = np.array([name_to_idx[name] for name in CANONICAL_JOINTS], dtype=np.int64)
-                self._last_joint_names = names_tuple
-        q_raw = np.asarray(msg.position, dtype=np.float32)
-        dq_raw = np.asarray(msg.velocity, dtype=np.float32) if len(msg.velocity) == n_msg else np.zeros(n_msg, dtype=np.float32)
-        effort_raw = np.asarray(msg.effort, dtype=np.float32) if len(msg.effort) == n_msg else np.zeros(n_msg, dtype=np.float32)
+n_msg = len(msg.position)
+if n_msg < 22:
+    return
+if msg.name:
+    names_tuple = tuple(msg.name)
+    if names_tuple != self._last_joint_names:
+        if names_tuple[:22] == CANONICAL_JOINTS and n_msg == 22:
+            self._joint_idx = None
+        else:
+            name_to_idx = {name: idx for idx, name in enumerate(names_tuple)}
+            missing = [name for name in CANONICAL_JOINTS if name not in name_to_idx]
+            if missing:
+                ...
+                return
+            self._joint_idx = np.array(
+                [name_to_idx[name] for name in CANONICAL_JOINTS], dtype=np.int64
+            )
+        self._last_joint_names = names_tuple
+q_raw = np.asarray(msg.position, dtype=np.float32)
+dq_raw = (
+    np.asarray(msg.velocity, dtype=np.float32)
+    if len(msg.velocity) == n_msg
+    else np.zeros(n_msg, dtype=np.float32)
+)
+effort_raw = (
+    np.asarray(msg.effort, dtype=np.float32)
+    if len(msg.effort) == n_msg
+    else np.zeros(n_msg, dtype=np.float32)
+)
 ```
 
 ---
