@@ -91,6 +91,7 @@ def test_no_hardcoded_booster_k1_topics():
     msg_files = sorted((ROOT_DIR / "src" / "booster_k1_interfaces" / "msg").glob("*.msg"))
     files_to_check = [
         ROOT_DIR / "sim_rob.py",
+        ROOT_DIR / "perceptor.py",
         ROOT_DIR / "src" / "booster_k1_sim" / "config" / "ros_gz_bridge.yaml",
         ROOT_DIR / "src" / "booster_k1_description" / "urdf" / "k1_22dof_gazebo.urdf.xacro",
         *msg_files,

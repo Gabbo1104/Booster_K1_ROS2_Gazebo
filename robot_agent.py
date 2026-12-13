@@ -265,10 +265,23 @@ VY_MAX: float = 0.3  # Camminata laterale massima +-0.3 [m/s]
 WZ_MAX: float = 1.8  # Rotazione sul posto (yaw) massima +-1.8 [rad/s]
 
 # Limiti di accelerazione (slew-rate) per step a 50 Hz (dt = 0.02 s):
-# evitano strappi istantanei 0 -> vx che sbilanciano il robot alla partenza.
-MAX_DVX_STEP: float = 0.02  # 1.0 m/s^2 a 50 Hz
+# evitano strappi istantanei 0 -> vx che sbilanciano il robot alla partenza,
+# consentendo pero' una frenata piu' reattiva in decelerazione/inversione.
+MAX_DVX_STEP: float = 0.02  # 1.0 m/s^2 a 50 Hz in accelerazione
+MAX_DVX_BRAKE_STEP: float = 0.04  # 2.0 m/s^2 a 50 Hz in decelerazione/inversione
 MAX_DVY_STEP: float = 0.015  # 0.75 m/s^2 a 50 Hz
 MAX_DWZ_STEP: float = 0.06  # 3.0 rad/s^2 a 50 Hz
+
+# Limiti fisici testa, braccia e offset baricentro (coerenti con URDF Booster K1)
+HEAD_YAW_MAX: float = 1.012
+HEAD_PITCH_MIN: float = -0.314
+HEAD_PITCH_MAX: float = 0.794
+LEFT_ARM_MIN = np.array([-2.932, -1.642, -1.885, -2.242], dtype=np.float32)
+LEFT_ARM_MAX = np.array([1.196, 1.629, 1.885, 0.816], dtype=np.float32)
+RIGHT_ARM_MIN = np.array([-2.932, -1.642, -1.885, -0.816], dtype=np.float32)
+RIGHT_ARM_MAX = np.array([1.196, 1.629, 1.885, 2.242], dtype=np.float32)
+COM_OFFSET_MIN: float = -0.10
+COM_OFFSET_MAX: float = 0.02
 
 # Mantenimento rotta (Heading Hold) su yaw IMU quando wz richiesto e' nullo:
 # compensa l'assenza dell'angolo assoluto di imbardata nelle 69 osservazioni.
@@ -314,6 +327,18 @@ def _projected_gravity_from_xyzw(qx: float, qy: float, qz: float, qw: float) -> 
     - Robot perfettamente eretto ``(0, 0, 0, 1)`` -> ``[0.0, 0.0, -1.0]``.
     - Robot inclinato di 90 gradi -> la componente ``z`` diventa ``0.0``.
     """
+    norm_sq = qx * qx + qy * qy + qz * qz + qw * qw
+    out = np.empty(3, dtype=np.float32)
+    if not np.isfinite(norm_sq) or norm_sq < 1e-12:
+        out[0] = 0.0
+        out[1] = 0.0
+        out[2] = -1.0
+        return out
+    inv_norm = 1.0 / math.sqrt(norm_sq)
+    qx *= inv_norm
+    qy *= inv_norm
+    qz *= inv_norm
+    qw *= inv_norm
     # t = 2 * cross([qx, qy, qz], [0, 0, -1])
     tx = -2.0 * qy
     ty = 2.0 * qx
@@ -322,11 +347,68 @@ def _projected_gravity_from_xyzw(qx: float, qy: float, qz: float, qw: float) -> 
     gx = -qw * tx + (qy * tz - qz * ty)
     gy = -qw * ty + (qz * tx - qx * tz)
     gz = -1.0 - qw * tz + (qx * ty - qy * tx)
-    out = np.empty(3, dtype=np.float32)
     out[0] = gx
     out[1] = gy
     out[2] = gz
     return out
+
+
+def _right_hand_fk(q4: np.ndarray) -> np.ndarray:
+    """Cinematica diretta 4-DoF della punta della mano destra nel frame ``trunk``."""
+    q0, q1, q2, q3 = float(q4[0]), float(q4[1]), float(q4[2]), float(q4[3])
+    c0, s0 = math.cos(q0), math.sin(q0)
+    c1, s1 = math.cos(q1), math.sin(q1)
+    c2, s2 = math.cos(q2), math.sin(q2)
+    c3, s3 = math.cos(q3), math.sin(q3)
+
+    ry0 = np.array([[c0, 0.0, s0], [0.0, 1.0, 0.0], [-s0, 0.0, c0]], dtype=np.float64)
+    rx1 = np.array([[1.0, 0.0, 0.0], [0.0, c1, -s1], [0.0, s1, c1]], dtype=np.float64)
+    ry2 = np.array([[c2, 0.0, s2], [0.0, 1.0, 0.0], [-s2, 0.0, c2]], dtype=np.float64)
+    rz3 = np.array([[c3, -s3, 0.0], [s3, c3, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+
+    p = np.array([0.0, -0.077, 0.1845], dtype=np.float64)
+    rot = ry0
+    p = p + rot @ np.array([0.0025, -0.068, -0.0135], dtype=np.float64)
+    rot = rot @ rx1
+    p = p + rot @ np.array([0.0, -0.044428, 0.0], dtype=np.float64)
+    rot = rot @ ry2
+    p = p + rot @ np.array([0.0, -0.1215, 0.0], dtype=np.float64)
+    rot = rot @ rz3
+    return p + rot @ np.array([0.0, -0.135, 0.0], dtype=np.float64)
+
+
+def _solve_right_hand_ik(
+    target_xyz: np.ndarray,
+    q_init: np.ndarray,
+    max_iters: int = 15,
+    damping: float = 0.05,
+) -> np.ndarray:
+    """CLIK Damped Least-Squares a 4 DoF per raggiungere ``target_xyz`` nel frame ``trunk``."""
+    target = np.asarray(target_xyz, dtype=np.float64).reshape(3)
+    if not np.all(np.isfinite(target)):
+        return np.asarray(q_init, dtype=np.float32).copy()
+
+    q = np.clip(np.asarray(q_init, dtype=np.float64), RIGHT_ARM_MIN, RIGHT_ARM_MAX)
+    q_ref = DEFAULT_JOINT_POS[6:10].astype(np.float64)
+    eps = 1e-5
+    reg = (damping * damping) * np.eye(3, dtype=np.float64)
+
+    for _ in range(max_iters):
+        p_curr = _right_hand_fk(q)
+        err = target - p_curr
+        if float(np.linalg.norm(err)) < 1e-3:
+            break
+        jac = np.empty((3, 4), dtype=np.float64)
+        for j in range(4):
+            q_pert = q.copy()
+            q_pert[j] += eps
+            jac[:, j] = (_right_hand_fk(q_pert) - p_curr) / eps
+        dq = jac.T @ np.linalg.solve(jac @ jac.T + reg, err)
+        # Piccolo richiamo posturale verso la posa naturale senza dominare il task cartesiano
+        q = q + dq + 0.01 * (q_ref - q)
+        q = np.clip(q, RIGHT_ARM_MIN, RIGHT_ARM_MAX)
+
+    return q.astype(np.float32)
 
 
 # ==============================================================================
@@ -423,6 +505,12 @@ class RobotAgent:
         self._heading_ref: float | None = None
         self._head_target: np.ndarray = np.zeros(2, dtype=np.float32)
         self._emergency_stop: bool = False
+        self._com_height_offset: float = 0.0
+        self._use_arm_targets: bool = False
+        self._left_arm_target: np.ndarray = DEFAULT_JOINT_POS[2:6].copy()
+        self._right_arm_target: np.ndarray = DEFAULT_JOINT_POS[6:10].copy()
+        self._use_right_hand_ik: bool = False
+        self._last_ik_target: tuple[float, float, float] | None = None
 
         # Posa desiderata inviata al controllore PD (parte dalla posa di default).
         self._q_target: np.ndarray = DEFAULT_JOINT_POS.copy()
@@ -436,6 +524,34 @@ class RobotAgent:
         self._history_initialized: bool = False
         self._last_action: np.ndarray = np.zeros(len(POLICY_JOINTS), dtype=np.float32)
         self._filtered_q_target: np.ndarray = DEFAULT_JOINT_POS.copy()
+
+    @property
+    def use_rl(self) -> bool:
+        """Restituisce ``True`` se il backend attivo e' la policy RL ONNX."""
+        return self._use_rl
+
+    def _reset_rl_state(self) -> None:
+        """Azzera rampa velocita', memoria storica RL e stato del filtro target."""
+        self._cmd_vel_filtered.fill(0.0)
+        self._last_action.fill(0.0)
+        self._history_initialized = False
+        self._heading_ref = None
+        self._last_policy_sim_time = None
+        self._filtered_q_target[:] = self._q if self._has_joints else DEFAULT_JOINT_POS
+
+    def set_backend(self, backend: str) -> None:
+        """Commuta dinamicamente tra backend ``'rl_onnx'`` e ``'pinocchio_pd'``."""
+        want_rl = backend == "rl_onnx"
+        if want_rl == self._use_rl:
+            return
+        if want_rl and self._ort_session is None:
+            self._ort_session = ort.InferenceSession(
+                str(self._onnx_path), providers=["CPUExecutionProvider"]
+            )
+            self._ort_in_name = self._ort_session.get_inputs()[0].name
+            self._ort_out_name = self._ort_session.get_outputs()[0].name
+        self._use_rl = want_rl
+        self._reset_rl_state()
 
     def update_joints(
         self,
@@ -466,13 +582,35 @@ class RobotAgent:
         """
         qx, qy, qz, qw = quat_xyzw
         fqx, fqy, fqz, fqw = float(qx), float(qy), float(qz), float(qw)
+        gx, gy, gz = gyro_xyz
+        fgx, fgy, fgz = float(gx), float(gy), float(gz)
+        if not (
+            math.isfinite(fqx)
+            and math.isfinite(fqy)
+            and math.isfinite(fqz)
+            and math.isfinite(fqw)
+            and math.isfinite(fgx)
+            and math.isfinite(fgy)
+            and math.isfinite(fgz)
+        ):
+            return
+
+        norm_sq = fqx * fqx + fqy * fqy + fqz * fqz + fqw * fqw
+        if norm_sq < 1e-12:
+            return
+        inv_norm = 1.0 / math.sqrt(norm_sq)
+        fqx *= inv_norm
+        fqy *= inv_norm
+        fqz *= inv_norm
+        fqw *= inv_norm
+
         self._proj_gravity = _projected_gravity_from_xyzw(fqx, fqy, fqz, fqw)
         self._yaw = math.atan2(
             2.0 * (fqw * fqz + fqx * fqy),
             1.0 - 2.0 * (fqy * fqy + fqz * fqz),
         )
         self._has_imu = True
-        self._gyro = np.asarray(gyro_xyz, dtype=np.float32)
+        self._gyro = np.array([fgx, fgy, fgz], dtype=np.float32)
 
     def set_command(
         self,
@@ -482,23 +620,52 @@ class RobotAgent:
         head_yaw: float = 0.0,
         head_pitch: float = 0.0,
         emergency_stop: bool = False,
+        controller_backend: str | None = None,
+        com_height_offset: float = 0.0,
+        use_arm_joint_targets: bool = False,
+        left_arm_q: tuple[float, ...] | list[float] | np.ndarray | None = None,
+        right_arm_q: tuple[float, ...] | list[float] | np.ndarray | None = None,
+        use_right_hand_ik: bool = False,
+        right_hand_target_body: tuple[float, float, float] | np.ndarray | None = None,
     ) -> None:
-        """Imposta i riferimenti di moto ricevuti dal Middle layer (Perceptor).
-
-        Args:
-            vx: Velocita' lineare desiderata avanti/indietro [m/s].
-            vy: Velocita' lineare desiderata laterale sinistra/destra [m/s].
-            wz: Velocita' angolare di rotazione (imbardata) [rad/s].
-            head_yaw: Angolo desiderato yaw della testa [rad].
-            head_pitch: Angolo desiderato pitch della testa [rad].
-            emergency_stop: Se ``True``, ``step()`` azzera immediatamente le 22 coppie.
-        """
+        """Imposta i riferimenti di moto e manipolazione dal Middle layer (Perceptor)."""
         self._cmd_vel[0] = vx
         self._cmd_vel[1] = vy
         self._cmd_vel[2] = wz
-        self._head_target[0] = head_yaw
-        self._head_target[1] = head_pitch
-        self._emergency_stop = emergency_stop
+        self._head_target[0] = float(np.clip(head_yaw, -HEAD_YAW_MAX, HEAD_YAW_MAX))
+        self._head_target[1] = float(np.clip(head_pitch, HEAD_PITCH_MIN, HEAD_PITCH_MAX))
+        self._emergency_stop = bool(emergency_stop)
+
+        if not self._emergency_stop and controller_backend in ("rl_onnx", "pinocchio_pd"):
+            self.set_backend(controller_backend)
+
+        self._com_height_offset = float(np.clip(com_height_offset, COM_OFFSET_MIN, COM_OFFSET_MAX))
+        self._use_arm_targets = bool(use_arm_joint_targets)
+        if self._use_arm_targets:
+            if left_arm_q is not None and len(left_arm_q) >= 4:
+                self._left_arm_target = np.clip(
+                    np.asarray(left_arm_q[:4], dtype=np.float32), LEFT_ARM_MIN, LEFT_ARM_MAX
+                )
+            if right_arm_q is not None and len(right_arm_q) >= 4:
+                self._right_arm_target = np.clip(
+                    np.asarray(right_arm_q[:4], dtype=np.float32), RIGHT_ARM_MIN, RIGHT_ARM_MAX
+                )
+
+        self._use_right_hand_ik = bool(use_right_hand_ik) and not self._use_arm_targets
+        if self._use_right_hand_ik and right_hand_target_body is not None:
+            t_xyz = (
+                float(right_hand_target_body[0]),
+                float(right_hand_target_body[1]),
+                float(right_hand_target_body[2]),
+            )
+            if self._last_ik_target is None or any(
+                abs(a - b) > 1e-4 for a, b in zip(t_xyz, self._last_ik_target, strict=True)
+            ):
+                q_seed = self._q[6:10] if self._has_joints else self._right_arm_target
+                self._right_arm_target = _solve_right_hand_ik(np.array(t_xyz), q_seed)
+                self._last_ik_target = t_xyz
+        else:
+            self._last_ik_target = None
 
     def is_fallen(self, cos_tilt_threshold: float = 0.5) -> bool:
         """Restituisce ``True`` se il tronco e' inclinato oltre la soglia di sicurezza.
@@ -534,10 +701,14 @@ class RobotAgent:
         wz_des = float(np.clip(self._cmd_vel[2], -WZ_MAX, WZ_MAX))
 
         # Applica una rampa dolce (slew-rate limiting) sui comandi di velocita'
-        # per evitare scalini bruschi alla partenza o nei cambi di direzione.
-        self._cmd_vel_filtered[0] += float(
-            np.clip(vx_des - float(self._cmd_vel_filtered[0]), -MAX_DVX_STEP, MAX_DVX_STEP)
+        # per evitare scalini bruschi alla partenza, consentendo una frenata piu' rapida.
+        curr_vx = float(self._cmd_vel_filtered[0])
+        dvx_lim = (
+            MAX_DVX_BRAKE_STEP
+            if (abs(vx_des) < abs(curr_vx) or vx_des * curr_vx < 0.0)
+            else MAX_DVX_STEP
         )
+        self._cmd_vel_filtered[0] += float(np.clip(vx_des - curr_vx, -dvx_lim, dvx_lim))
         self._cmd_vel_filtered[1] += float(
             np.clip(vy_des - float(self._cmd_vel_filtered[1]), -MAX_DVY_STEP, MAX_DVY_STEP)
         )
@@ -545,9 +716,12 @@ class RobotAgent:
             np.clip(wz_des - float(self._cmd_vel_filtered[2]), -MAX_DWZ_STEP, MAX_DWZ_STEP)
         )
 
-        # Mantenimento rotta (Heading Hold) tramite yaw IMU: se si chiede camminata
-        # dritta (wz == 0) fissa la rotta iniziale e corregge automaticamente la deriva.
-        wants_translation = math.hypot(vx_des, vy_des) > 1e-2
+        # Mantenimento rotta (Heading Hold) tramite yaw IMU: attivo sia in marcia che
+        # durante tutta la rampa di decelerazione quando wz desiderato e' nullo.
+        wants_translation = (
+            math.hypot(vx_des, vy_des) > 1e-2
+            or math.hypot(float(self._cmd_vel_filtered[0]), float(self._cmd_vel_filtered[1])) > 1e-2
+        )
         wants_turn = abs(wz_des) >= 1e-3 or abs(float(self._cmd_vel_filtered[2])) >= 1e-3
         if not self._has_imu or wants_turn or not wants_translation:
             self._heading_ref = self._yaw if self._has_imu else None
@@ -631,7 +805,10 @@ class RobotAgent:
         Sicurezza: se ``_emergency_stop`` e' attivo, il robot e' caduto oppure non
         e' ancora arrivato alcun ``/joint_states``, restituisce subito 22 zeri.
         """
-        if self._emergency_stop or self.is_fallen() or not self._has_joints:
+        if self._emergency_stop or self.is_fallen():
+            self._reset_rl_state()
+            return np.zeros(22, dtype=np.float32)
+        if not self._has_joints:
             return np.zeros(22, dtype=np.float32)
 
         # I 2 giunti della testa (indici 0 e 1) seguono sempre direttamente il comando.
@@ -651,6 +828,23 @@ class RobotAgent:
                     self._last_policy_sim_time = sim_time
             elif self._step_count % self._decimation == 0:
                 self._update_policy_target()
+        else:
+            self._q_target[2:] = DEFAULT_JOINT_POS[2:]
+            if abs(self._com_height_offset) > 1e-5:
+                dknee = float(-4.0 * self._com_height_offset)
+                for idx in (10, 16):
+                    self._q_target[idx] = DEFAULT_JOINT_POS[idx] - 0.5 * dknee
+                for idx in (13, 19):
+                    self._q_target[idx] = DEFAULT_JOINT_POS[idx] + dknee
+                for idx in (14, 20):
+                    self._q_target[idx] = DEFAULT_JOINT_POS[idx] - 0.5 * dknee
+
+        # Eventuale override manipolazione braccia / IK cartesiana mano destra
+        if self._use_arm_targets:
+            self._q_target[2:6] = self._left_arm_target
+            self._q_target[6:10] = self._right_arm_target
+        elif self._use_right_hand_ik:
+            self._q_target[6:10] = self._right_arm_target
 
         self._step_count += 1
         # A ogni ciclo (500 Hz) calcola le coppie di inseguimento tramite kernel Numba.

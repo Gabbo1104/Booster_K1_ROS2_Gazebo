@@ -1,6 +1,6 @@
 # Progresso Lavori — Booster K1 su ROS 2 Lyrical & Gazebo Sim 10
 
-> File di tracciamento dei progressi del progetto (vedi anche [`PLAN.md`](./PLAN.md), [`GUIDA_ARCHITETTURA_E_NODI.md`](./GUIDA_ARCHITETTURA_E_NODI.md) e [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md)).
+> File di tracciamento dei progressi del progetto (vedi anche [`PLAN.md`](./PLAN.md), [`GUIDA_ARCHITETTURA_E_NODI.md`](./GUIDA_ARCHITETTURA_E_NODI.md), [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md) e [`RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md`](./RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md)).
 
 ---
 
@@ -52,7 +52,10 @@
       - Postura eretta RL (`vx=0.0`, 4.5 s): `any_fallen=False`, `pos=(-0.015, -0.001, 0.551)`, `pitch=-0.5°`, `dq_ank=0.00 rad/s`.
       - Camminata avanti (`--vx 0.4`, 5.5 s): `any_fallen=False`, `pos=(+1.055, +0.013, 0.546)`, `rpy=(-0.2°, +0.4°, +0.6°)`, `max_dq_ank=4.97 rad/s`.
       - Camminata in curva (`--vx 0.3 --wz 0.5`, 5.5 s): `any_fallen=False`, `pos=(+0.263, +0.593, 0.540)`, `yaw=+128.2°`, `max_dq_ank=5.48 rad/s`.
-- [ ] **Fase 5 — `Middle layer` ([`perceptor.py`](../perceptor.py): visione RGB-D, stima ostacoli e profilazione velocità — Passo 3)**
+- [x] **Fase 5 — `Middle layer` ([`perceptor.py`](../perceptor.py): percezione 3D depth camera, sicurezza anticollisione, watchdog e profilazione velocità — Passo 3)** *(Completata e verificata in Gazebo Sim 10)*
+  - Implementato `Perceptor(Node)` in [`perceptor.py`](../perceptor.py): `_quaternione_a_eulero` (con guardie `NaN`/zero), `_calcolo_distanze_settori` (deproiezione 3D nel frame `trunk`, filtro pavimento `0.10 <= z_world <= 1.30 m`, corridoio spalle `±0.22 m` e supporto `32FC1`/`16UC1`), `_calcolo_scala_ostacolo`, `percept()`, `actuation()` (EMA + tetto anticollisione immediato su `vx`/`vy`/`head_yaw`, watchdog `0.5 s` e timeout depth `1.0 s`), `use_sim_time`, CLI (`--vx/--vy/--wz/--head-*`) e shutdown pulito su `SIGINT`/`SIGTERM`.
+  - Estesi [`robot_agent.py`](../robot_agent.py) e [`sim_rob.py`](../sim_rob.py) con switching dinamico `rl_onnx` $\leftrightarrow$ `pinocchio_pd`, `com_height_offset`, target braccia e CLIK 4-DoF mano destra (`_right_hand_fk`, `_solve_right_hand_ik`), watchdog `/robot/actuation_middle`, `use_sim_time`, indicizzazione `JointState` robusta e nuova suite [`tests/test_perceptor.py`](../tests/test_perceptor.py) (**`24 passed`** con ROS 2 attivo; **`18 passed, 2 skipped`** senza ROS 2).
+  - Documentati tutti i 9 bug risolti con confronto Prima/Dopo in [`RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md`](./RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md).
 - [ ] **Fase 6 — `Controller` ([`brain.py`](../brain.py): logica `sense -> plan -> act` / `py_trees` + eventuale `UserInterface` — Passo 4)**
 - [ ] **Fase 7 — Build Completo `colcon`, Suite `pytest` & Test End-to-End Headless in Gazebo Sim 10**
 
@@ -71,3 +74,4 @@
 | 2026-12-08 | Refactoring Topic ROS 2 | Generalizzati tutti i topic `/booster_k1/*` a topic relativi (`"sensors"`, `"actuation_middle"`, `"percepts"`, `"commands"`, `"goal"`, `"odom"`) sotto `namespace="robot"` (`/robot/*` di default) in `sim_rob.py`, `k1_22dof_gazebo.urdf.xacro`, `ros_gz_bridge.yaml`, `bringup.launch.py`, `.msg`, test e `wiki/`. |
 | 2026-12-10 | Fase 4 (Passo 2 — Work in Progress) | Implementata la pipeline RL `k1_walk.onnx` @ 50 Hz in `robot_agent.py` (con commenti dettagliati, *slew-rate* e *Heading Hold* IMU), CLI + QoS `depth=1` in `sim_rob.py`, smorzamento implicito `<dynamics damping>` in `k1_22dof_gazebo.urdf.xacro`, 2 nuovi test (`15 passed` con ROS 2 attivo); aggiornata `wiki/` segnalando che la camminata in Gazebo è ancora da sistemare (il robot corre e poi cade). |
 | 2026-12-12 | Fase 4 (Passo 2 — Completato) | Risolta la stabilità della camminata RL in Gazebo Sim 10 (DART): aggiunta inerzia riflessa dei rotori (`armature` equivalente 3D-valida) sui 12 link distali e `damping="1.0"` sulle caviglie in `k1_22dof_gazebo.urdf.xacro`, aggiunto scheduling a 50 Hz su `sim_time` in `robot_agent.py` / `sim_rob.py`, verificati in headless Gazebo `vx=0.0`, `--vx 0.4` (`+1.055 m` in 5.5 s, `any_fallen=False`) e `--vx 0.3 --wz 0.5` (`yaw=+128.2°`, `any_fallen=False`), e aggiunti 2 test di regressione (`17 passed` con ROS 2 attivo). |
+| 2026-12-13 | Fase 5 (Passo 3) & Bugfix Stack | Implementato `Perceptor` in `perceptor.py` e risolti 9 bug su `perceptor.py`, `sim_rob.py` e `robot_agent.py` (deproiezione 3D depth camera `32FC1`/`16UC1`, watchdog, shutdown pulito `SIGINT`, freno immediato `vx`/`vy`/`head_yaw`, `use_sim_time`, switching backend + braccia/IK mano destra, `JointState` >22 giunti, reset RL e guardie quaternioni); verificato in Gazebo headless (`--vx 0.4`) e con `pytest` (`24 passed` con ROS 2, `18 passed, 2 skipped` in CI); creato [`RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md`](./RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md) (lasciato `brain.py` intatto per il partner). |

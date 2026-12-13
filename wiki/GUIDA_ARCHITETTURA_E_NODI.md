@@ -6,7 +6,7 @@ Questa guida riassume in modo pratico tutto quello che è già pronto nei pacche
 
 ## 1. Cosa è già stato fatto nei commit Git vs cosa è stato aggiunto ora
 
-### Già pronto e funzionante nei commit Git (Fasi 0–3 + bugfix in [`PROGRES.md`](./PROGRES.md) e [`RISOLUZIONE_BUG.md`](./RISOLUZIONE_BUG.md))
+### Già pronto e funzionante nei commit Git (Fasi 0–3 + bugfix in [`PROGRES.md`](./PROGRES.md), [`RISOLUZIONE_BUG.md`](./RISOLUZIONE_BUG.md) e [`RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md`](./RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md))
 
 1. **Ambiente Python 3.14 (`.venv`) e Modello ONNX**:
    - Nella `.venv` sono già installate tutte le librerie compatibili con ROS 2 Lyrical (`rclpy`, `numpy`, `numba`, `onnxruntime`, `pinocchio`, `cv2`, `cv_bridge`).
@@ -23,9 +23,10 @@ Questa guida riassume in modo pratico tutto quello che è già pronto nei pacche
 > Per i grafici completi di tutti i metodi e topic aggiornati passo dopo passo vedi [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md).
 
 - [`pyproject.toml`](../pyproject.toml) e [`.vscode/settings.json`](../.vscode/settings.json): configurazioni per far riconoscere `.venv`, `tests/` e i pacchetti ROS 2 a VS Code / Pylance.
-- [`robot_agent.py`](../robot_agent.py): ✅ **Passi 1 e 2 completati** (`RobotAgent` con controllo PD `@numba.njit`, inferenza `k1_walk.onnx` @ 50 Hz schedulata su `sim_time`, *slew-rate* velocità e *Heading Hold* IMU), verificato in [`tests/test_robot_agent.py`](../tests/test_robot_agent.py).
-- [`sim_rob.py`](../sim_rob.py): ✅ **Passi 1 e 2 completati** (`SimRobNode` ROS 2 a 500 Hz con `namespace="robot"`, `use_rl=True` di default, flag `--no-rl`/`--vx`/`--vy`/`--wz`, QoS `depth=1`, `sim_time` e `kd_scale=0.0`), verificato in [`tests/test_sim_rob.py`](../tests/test_sim_rob.py).
-- [`perceptor.py`](../perceptor.py) e [`brain.py`](../brain.py): ⏳ **Da convertire da CoppeliaSim/MQTT a ROS 2 nei Passi 3 e 4**.
+- [`robot_agent.py`](../robot_agent.py): ✅ **Passi 1 e 2 completati + braccia/IK** (`RobotAgent` con controllo PD `@numba.njit`, inferenza `k1_walk.onnx` @ 50 Hz schedulata su `sim_time`, switching `rl_onnx` $\leftrightarrow$ `pinocchio_pd`, `com_height_offset`, CLIK 4-DoF mano destra, *Heading Hold* anche in frenata), verificato in [`tests/test_robot_agent.py`](../tests/test_robot_agent.py).
+- [`sim_rob.py`](../sim_rob.py): ✅ **Passi 1 e 2 + bugfix completati** (`SimRobNode` ROS 2 a 500 Hz con `namespace="robot"`, `use_rl=True`, `use_sim_time`, watchdog `0.5 s`, forwarding completo braccia/IK/backend, `JointState` >22 giunti e shutdown pulito `SIGINT`), verificato in [`tests/test_sim_rob.py`](../tests/test_sim_rob.py).
+- [`perceptor.py`](../perceptor.py): ✅ **Passo 3 completato** (`Perceptor` ROS 2 a 30 Hz con deproiezione 3D della depth camera nel frame `trunk`, supporto `32FC1`/`16UC1`, filtro pavimento `z_world`, corridoio spalle `±0.22 m`, freno immediato su ostacoli/`vy`/`head_yaw`, watchdog e CLI `--vx`), verificato in [`tests/test_perceptor.py`](../tests/test_perceptor.py) e Gazebo Sim 10.
+- [`brain.py`](../brain.py): ⏳ **Da convertire da CoppeliaSim/MQTT a ROS 2 nel Passo 4**.
 
 ---
 
@@ -93,7 +94,7 @@ self.pub.publish(msg)
 
 Separare `robot_agent.py` da `sim_rob.py` mantiene il calcolo matematico isolato da ROS 2 e facile da testare:
 
-### 1) [`robot_agent.py`](../robot_agent.py) — Il "corpo" matematico (SENZA ROS 2 — ✅ Passo 1 · 🟡 Passo 2 implementato)
+### 1) [`robot_agent.py`](../robot_agent.py) — Il "corpo" matematico (SENZA ROS 2 — ✅ Passi 1 e 2 completati + braccia/IK)
 
 - **Cosa fa già oggi**:
   - **Nessun import ROS 2 qui dentro**: solo calcolo puro (`math`, `numpy`, `numba`, `onnxruntime`, `pathlib.Path`), ampiamente commentato e testabile in isolamento ([`tests/test_robot_agent.py`](../tests/test_robot_agent.py)).
@@ -122,23 +123,21 @@ Separare `robot_agent.py` da `sim_rob.py` mantiene il calcolo matematico isolato
   from robot_agent import CANONICAL_JOINTS, DEFAULT_JOINT_POS, RobotAgent
   ```
 
-### 3) [`perceptor.py`](../perceptor.py) — Il filtro intermedio (`Middle layer`)
+### 3) [`perceptor.py`](../perceptor.py) — Il filtro intermedio (`Middle layer` — ✅ Passo 3 completato)
 
-- **Cosa riciclare dal vecchio `perceptor.py`**:
-  - La separazione tra `percept()` (verso il `Brain`) e `actuation()` (verso il robot) + `step()` su un timer (es. 30–50 Hz).
-  - **La media mobile esponenziale (`self._alpha`)**: utile per filtrare le velocità `(vx, vy, wz)` richieste dal `Brain` ed evitare scalini bruschi che farebbero perdere l'equilibrio al robot.
-  - *Nota bug nel vecchio codice*: alla riga 96 era scritto `self._alpha * value + (1 - self._alpha * self._avg)`, mentre la formula corretta ha la parentesi chiusa prima: `self._alpha * value + (1 - self._alpha) * self._avg`.
-- **Cosa farà su ROS 2**:
-  - Legge `/rgbd_camera/depth_image`, divide l'immagine in 3 settori orizzontali (sinistra, centro, destra), ricava la distanza minima di ciascuno e pubblica `Percepts` su `"percepts"` (`/robot/percepts`).
-  - Legge `BrainCommand` da `"commands"` (`/robot/commands`), addolcisce `(cmd_vx, cmd_vy, cmd_wz)` (rallentando se `obstacle_dist_center` è troppo bassa) e pubblica `ActuationMiddle` su `"actuation_middle"` (`/robot/actuation_middle`).
-- **Librerie da importare**:
+- **Cosa è stato implementato su ROS 2**:
+  - Classe `Perceptor(Node)` (in [`perceptor.py`](../perceptor.py), testata in [`tests/test_perceptor.py`](../tests/test_perceptor.py)) con separazione `percept()` $\to$ `actuation()` dentro `step()` a 30 Hz.
+  - Converte i quaternioni IMU in Eulero (`_quaternione_a_eulero` con guardie `NaN`/zero), legge `/rgbd_camera/depth_image` (`32FC1` in metri o `16UC1` in mm $\to$ metri) ed esegue una deproiezione 3D completa nel frame `trunk` (`_calcolo_distanze_settori`) escludendo il pavimento (`0.10 <= z_world <= 1.30 m`) e garantendo la protezione spalle (`±0.22 m`).
+  - Filtra `(vx, vy, wz, head_yaw, head_pitch)` con la media mobile esponenziale corretta (`alpha * val + (1 - alpha) * prev`), poi applica il freno anticollisione immediato (`_calcolo_scala_ostacolo`, protezione `vy` e `head_yaw`), il blocco in caso di depth scaduta (`1.0 s`) e il watchdog `/robot/commands` (`0.5 s`), con `use_sim_time`, flag CLI (`--vx/--vy/--wz/--head-*`) e `send_stop()` su `SIGINT`.
+- **Librerie importate**:
 
   ```python
   import rclpy
   from rclpy.node import Node
+  from rclpy.parameter import Parameter
   import numpy as np
-  import cv2
   from cv_bridge import CvBridge
+  from scipy.spatial.transform import Rotation
   from sensor_msgs.msg import Image
   from booster_k1_interfaces.msg import ActuationMiddle, BrainCommand, Percepts, RobotSensors
   ```
@@ -167,5 +166,5 @@ Per procedere in modo graduale e verificare ogni pezzo su Gazebo prima di passar
 
 1. ✅ **Passo 1 (Stare in piedi — Completato)**: implementati [`robot_agent.py`](../robot_agent.py) (`RobotAgent` PD @ 500 Hz) e [`sim_rob.py`](../sim_rob.py) (`SimRobNode` ROS 2), verificati con `pytest -v` e pronti per l'avvio con Gazebo (`python sim_rob.py --no-rl`).
 2. ✅ **Passo 2 (Camminare — Completato e verificato su Gazebo)**: implementata in [`robot_agent.py`](../robot_agent.py) l'inferenza di [`k1_walk.onnx`](../src/booster_k1_control/models/k1_walk.onnx) dentro `_update_policy_target()` con rampa velocità, *Heading Hold*, scheduling a 50 Hz su `sim_time`, smorzamento implicito e inerzia riflessa dei rotori in [`k1_22dof_gazebo.urdf.xacro`](../src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro); verificata in Gazebo headless (`vx=0.0`, `--vx 0.4`, `--vx 0.3 --wz 0.5`) e coperta da `pytest -v`.
-3. ⏳ **Passo 3 (`perceptor.py`)**: convertire [`perceptor.py`](../perceptor.py) a ROS 2 con la lettura delle 3 distanze dalla depth camera e il filtro sulle velocità.
-4. ⏳ **Passo 4 (`brain.py`)**: convertire [`brain.py`](../brain.py) (`sense -> plan -> act`) a ROS 2 per far muovere il robot nell'arena evitando gli ostacoli (ed eventualmente inseguire la palla rossa).
+3. ✅ **Passo 3 (`perceptor.py` — Completato e verificato su Gazebo)**: implementato [`perceptor.py`](../perceptor.py) con deproiezione 3D della depth camera, frenata anticollisione immediata, watchdog e CLI standalone (`python sim_rob.py` + `python perceptor.py --vx 0.4` + `ros2 launch booster_k1_sim bringup.launch.py`).
+4. ⏳ **Passo 4 (`brain.py`)**: convertire [`brain.py`](../brain.py) (`sense -> plan -> act`) a ROS 2 per far muovere il robot nell'arena evitando gli ostacoli.

@@ -2,6 +2,8 @@
 
 Documento di riepilogo di tutti i **13 bug** rilevati durante l'audit delle Fasi 0–3, ordinati per criticità (`CRITICA` → `ALTA` → `MEDIA` → `BASSA`), con analisi della causa, soluzione adottata, **codice precedente** e **codice finale corretto**.
 
+> Per i **9 bug** risolti successivamente su `perceptor.py`, `sim_rob.py` e `robot_agent.py` (Fasi 4–5), vedi [`RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md`](./RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md).
+
 ---
 
 ## Indice per Criticità
@@ -762,6 +764,7 @@ float64[22] joint_effort
 ## Verifica Finale Post-Fix
 
 Tutti i controlli eseguiti dopo le correzioni:
+
 - **Ruff**: `.venv/bin/ruff format --check .` e `.venv/bin/ruff check .` verdi (0 errori).
 - **`export_k1_onnx.py` senza `torch` nella `.venv`**: `--help` esce con `0`; esecuzione senza argomenti stampa messaggio guidato su `stderr` ed esce con `1`.
 - **`pytest`**: `5 passed` (`tests/test_codebase_integrity.py`, 0 warning).

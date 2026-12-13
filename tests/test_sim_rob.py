@@ -137,3 +137,59 @@ def test_sim_rob_custom_namespace(monkeypatch: pytest.MonkeyPatch) -> None:
         sim_node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
+
+
+def test_sim_rob_extra_joints_empty_vel_forwarding_and_watchdog(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica JointState >22 con vel/effort vuoti, forwarding campi e watchdog."""
+    monkeypatch.setenv("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST")
+    rclpy.init()
+
+    sim_node = SimRobNode(use_rl=False, cmd_timeout_s=0.05)
+    try:
+        # 1. JointState con nome mancante non lancia ValueError
+        bad_js = JointState()
+        bad_js.name = ["joint_inesistente"] * 22
+        bad_js.position = [0.0] * 22
+        sim_node._on_joint_states(bad_js)
+        assert sim_node._has_joints is False
+
+        # 2. JointState con 25 giunti (>22), ordine inverso e velocity/effort vuoti (Bug #8)
+        names_25 = list(reversed(CANONICAL_JOINTS)) + ["extra_1", "extra_2", "extra_3"]
+        pos_rev = [
+            float(DEFAULT_JOINT_POS[CANONICAL_JOINTS.index(n)]) if n in CANONICAL_JOINTS else 1.0
+            for n in names_25
+        ]
+        extra_js = JointState()
+        extra_js.name = names_25
+        extra_js.position = pos_rev
+        extra_js.velocity = []
+        extra_js.effort = []
+        sim_node._on_joint_states(extra_js)
+        assert sim_node._has_joints is True
+        assert np.allclose(sim_node._last_q, DEFAULT_JOINT_POS, atol=1e-5)
+
+        # 3. Forwarding campi avanzati (Bug #6)
+        msg = ActuationMiddle()
+        msg.controller_backend = ActuationMiddle.BACKEND_PINOCCHIO_PD
+        msg.vx = 0.35
+        msg.com_height_offset = -0.04
+        msg.use_arm_joint_targets = True
+        msg.left_arm_q = [-0.3, -1.1, 0.1, -0.2]
+        msg.right_arm_q = [0.3, 1.1, 0.1, 0.2]
+        sim_node._on_actuation_middle(msg)
+        assert sim_node._agent.use_rl is False
+        assert np.isclose(sim_node._agent._cmd_vel[0], 0.35, atol=1e-5)
+        assert np.isclose(sim_node._agent._com_height_offset, -0.04, atol=1e-5)
+        assert np.isclose(sim_node._agent._left_arm_target[0], -0.3, atol=1e-5)
+
+        # 4. Scatto del watchdog dopo 0.05 s senza nuovi comandi (Bug #2)
+        time.sleep(0.08)
+        sim_node._on_joint_states(extra_js)
+        assert sim_node._middle_timed_out is True
+        assert np.all(sim_node._agent._cmd_vel == 0.0)
+    finally:
+        sim_node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
