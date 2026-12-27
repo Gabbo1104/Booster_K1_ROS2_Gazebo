@@ -47,7 +47,7 @@ flowchart TB
 | `ui -->\|"goal"\| brain` | `/robot/goal` *(relativo `"goal"`)* | `booster_k1_interfaces/msg/Goal` | On-event / 20 Hz |
 | `brain -->\|"commands"\| perceptor` | `/robot/commands` *(relativo `"commands"`)* | `booster_k1_interfaces/msg/BrainCommand` | 20 Hz |
 | `perceptor -->\|"percepts"\| brain` | `/robot/percepts` *(relativo `"percepts"`)* | `booster_k1_interfaces/msg/Percepts` | 30–50 Hz |
-| `perceptor -->\|"actuation_middle"\| rob` | `/robot/actuation_middle` *(relativo `"actuation_middle"`)* | `booster_k1_interfaces/msg/ActuationMiddle` | 50 Hz |
+| `perceptor -->\|"actuation_middle"\| rob` | `/robot/actuation_middle` *(relativo `"actuation_middle"`)* | `booster_k1_interfaces/msg/ActuationMiddle` | 30–50 Hz (default 30 Hz) |
 | `rob -->\|"sensors"\| perceptor` | `/robot/sensors` *(relativo `"sensors"`)* | `booster_k1_interfaces/msg/RobotSensors` | 100–200 Hz |
 | `rob -->\|"actuation_low"\| gz` | `/joint_effort_controller/commands` | `std_msgs/msg/Float64MultiArray` | 500 Hz |
 | `gz -->\|"sensors_raw"\| rob` | `/joint_states`, `/imu/data`, `/rgbd_camera/*` | Standard ROS 2 + `sensor_msgs` | 30–500 Hz |

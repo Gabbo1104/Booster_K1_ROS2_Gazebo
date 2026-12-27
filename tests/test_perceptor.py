@@ -25,7 +25,10 @@ from perceptor import (  # noqa: E402
     CAM_HFOV,
     Perceptor,
     _calcolo_distanze_settori,
+    _calcolo_profondita_sguardo,
     _quaternione_a_eulero,
+    _rileva_target_rosso_hsv,
+    _rileva_vicolo_cieco_frontale,
 )
 
 
@@ -230,3 +233,174 @@ def test_perceptor_16uc1_instant_brake_vy_head_yaw_and_watchdogs(
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
+
+
+def test_perceptor_passive_rgb_subscription(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verifica acquisizione passiva RGB su /rgbd_camera/image senza alterare percept/actuation."""
+    monkeypatch.setenv("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST")
+    rclpy.init()
+
+    node = Perceptor()
+    pub_node = rclpy.create_node("test_perceptor_rgb_pub")
+    rgb_pub = pub_node.create_publisher(Image, "/rgbd_camera/image", 1)
+
+    try:
+        assert node._has_rgb is False
+        assert node._last_rgb is None
+        assert node._last_rgb_time is None
+
+        # Frame BGR blu puro [255, 0, 0] -> deve essere salvato come RGB [0, 0, 255]
+        bgr = np.zeros((240, 320, 3), dtype=np.uint8)
+        bgr[:, :, 0] = 255
+        msg = Image()
+        msg.height = 240
+        msg.width = 320
+        msg.encoding = "bgr8"
+        msg.step = 320 * 3
+        msg.data = bgr.tobytes()
+
+        rgb_pub.publish(msg)
+        for _ in range(20):
+            if node._has_rgb:
+                break
+            rgb_pub.publish(msg)
+            rclpy.spin_once(node, timeout_sec=0.05)
+
+        assert node._has_rgb is True
+        assert node._last_rgb is not None
+        assert node._last_rgb.shape == (240, 320, 3)
+        assert node._last_rgb.dtype == np.uint8
+        assert tuple(int(c) for c in node._last_rgb[120, 160]) == (0, 0, 255)
+        assert node._last_rgb_time is not None
+
+        # Le distanze ostacoli restano invariate (solo depth camera le aggiorna)
+        assert (node._dist_left, node._dist_center, node._dist_right) == (10.0, 10.0, 10.0)
+    finally:
+        pub_node.destroy_node()
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_gaze_depth_cross_corridor_and_red_target_hsv() -> None:
+    """Verifica profondita' sguardo a ±90° e rilevamento sfera rossa HSV + depth."""
+    # Corridoio laterale sinistro aperto, destro chiuso a y = -0.68 m
+    w, h = 320, 240
+    fx = (w * 0.5) / math.tan(CAM_HFOV * 0.5)
+    cx, cy = w * 0.5, h * 0.5
+    u = (np.arange(w, dtype=np.float64) - cx) / fx
+    v = (np.arange(h, dtype=np.float64) - cy) / fx
+    uu, vv = np.meshgrid(u, v)
+
+    def _side_wall_depth(head_yaw: float, wall_y: float | None) -> np.ndarray:
+        d = _synthetic_ground_depth(head_yaw=head_yaw)
+        if wall_y is None:
+            return d
+        cp, sp = math.cos(CAM_FIXED_PITCH), math.sin(CAM_FIXED_PITCH)
+        rx1 = cp * np.ones_like(uu) + sp * (-vv)
+        ry1 = -uu
+        rz1 = -sp * np.ones_like(uu) + cp * (-vv)
+        cyw, syw = math.cos(head_yaw), math.sin(head_yaw)
+        ry_body = syw * rx1 + cyw * ry1
+        rz_body = rz1
+        oy = syw * 0.053617 + cyw * (-0.0115)
+        oz = 0.54 + 0.10231 + 0.033 + 0.2149
+        mask = (ry_body < -1e-4) if wall_y < 0 else (ry_body > 1e-4)
+        t_hit = (wall_y - oy) / np.where(mask, ry_body, 1.0)
+        z_hit = oz + t_hit * rz_body
+        hit = mask & (t_hit > 0.15) & (z_hit >= 0.05) & (z_hit <= 1.20)
+        d[hit] = np.minimum(d[hit], t_hit[hit].astype(np.float32))
+        return d
+
+    d_left_open = _side_wall_depth(head_yaw=0.90, wall_y=None)
+    assert _calcolo_profondita_sguardo(d_left_open, head_yaw=0.90) > 2.5
+
+    d_right_closed = _side_wall_depth(head_yaw=-0.90, wall_y=-0.68)
+    gaze_r = _calcolo_profondita_sguardo(d_right_closed, head_yaw=-0.90)
+    assert 0.55 <= gaze_r <= 0.82
+
+    # Rilevamento HSV target rosso su sfondo blu/grigio + depth uniforme 2.0 m
+    rgb = np.full((h, w, 3), (80, 120, 160), dtype=np.uint8)
+    rgb[110:136, 148:174] = (240, 20, 20)
+    depth_2m = np.full((h, w), 2.0, dtype=np.float32)
+    det, (tx, ty, _tz), bearing, dist = _rileva_target_rosso_hsv(rgb, depth_2m)
+    assert det is True
+    assert 1.7 <= tx <= 2.3
+    assert abs(ty) < 0.25
+    assert abs(bearing) < 0.15
+    assert 1.7 <= dist <= 2.3
+
+    # Immagine senza rosso -> non rilevato
+    rgb_blue = np.full((h, w, 3), (40, 90, 220), dtype=np.uint8)
+    det_no, _, _, _ = _rileva_target_rosso_hsv(rgb_blue, depth_2m)
+    assert det_no is False
+
+
+def test_dead_end_tunnel_detection() -> None:
+    """Verifica rilevamento vicolo cieco chiuso sui 3 lati vs curva a L e corridoio aperto."""
+    w, h = 320, 240
+    fx = (w * 0.5) / math.tan(CAM_HFOV * 0.5)
+    cx, cy = w * 0.5, h * 0.5
+    u = (np.arange(w, dtype=np.float64) - cx) / fx
+    v = (np.arange(h, dtype=np.float64) - cy) / fx
+    uu, vv = np.meshgrid(u, v)
+
+    cp, sp = math.cos(CAM_FIXED_PITCH), math.sin(CAM_FIXED_PITCH)
+    rx = cp * np.ones_like(uu) + sp * (-vv)
+    ry = -uu
+    rz = -sp * np.ones_like(uu) + cp * (-vv)
+    ox, oy = 0.053617, -0.0115
+    oz = 0.54 + 0.10231 + 0.033 + 0.2149
+
+    def _box_depth(x_end: float | None, left_closed: bool, right_closed: bool) -> np.ndarray:
+        d = _synthetic_ground_depth()
+        if x_end is not None:
+            m = rx > 1e-4
+            t = (x_end - ox) / np.where(m, rx, 1.0)
+            y_hit = oy + t * ry
+            z_hit = oz + t * rz
+            hit = m & (t > 0.15) & (np.abs(y_hit) <= 0.72) & (z_hit >= 0.0) & (z_hit <= 1.20)
+            d[hit] = np.minimum(d[hit], t[hit].astype(np.float32))
+        if left_closed:
+            m = ry > 1e-4
+            t = (0.68 - oy) / np.where(m, ry, 1.0)
+            x_hit = ox + t * rx
+            z_hit = oz + t * rz
+            x_max = x_end if x_end is not None else 6.0
+            hit = (
+                m
+                & (t > 0.15)
+                & (x_hit >= 0.20)
+                & (x_hit <= x_max)
+                & (z_hit >= 0.0)
+                & (z_hit <= 1.20)
+            )
+            d[hit] = np.minimum(d[hit], t[hit].astype(np.float32))
+        if right_closed:
+            m = ry < -1e-4
+            t = (-0.68 - oy) / np.where(m, ry, 1.0)
+            x_hit = ox + t * rx
+            z_hit = oz + t * rz
+            x_max = x_end if x_end is not None else 6.0
+            hit = (
+                m
+                & (t > 0.15)
+                & (x_hit >= 0.20)
+                & (x_hit <= x_max)
+                & (z_hit >= 0.0)
+                & (z_hit <= 1.20)
+            )
+            d[hit] = np.minimum(d[hit], t[hit].astype(np.float32))
+        return d
+
+    # 1. Vicolo cieco sigillato (parete di fondo a 2.18 m + entrambi i lati chiusi) -> True
+    d_dead = _box_depth(x_end=2.18, left_closed=True, right_closed=True)
+    assert _rileva_vicolo_cieco_frontale(d_dead) is True
+
+    # 2. Curva a L (sinistra aperta) -> False
+    d_lturn = _box_depth(x_end=2.18, left_closed=False, right_closed=True)
+    assert _rileva_vicolo_cieco_frontale(d_lturn) is False
+
+    # 3. Corridoio aperto lungo -> False
+    d_open = _box_depth(x_end=None, left_closed=True, right_closed=True)
+    assert _rileva_vicolo_cieco_frontale(d_open) is False

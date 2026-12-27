@@ -20,13 +20,13 @@ Questa guida riassume in modo pratico tutto quello che è già pronto nei pacche
 
 ### Stato attuale dei 4 file Python principali
 
-> Per i grafici completi di tutti i metodi e topic aggiornati passo dopo passo vedi [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md).
+> Per i grafici completi di tutti i metodi e topic aggiornati passo dopo passo vedi [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md) e [`ROS_GRAPH.md`](./ROS_GRAPH.md).
 
 - [`pyproject.toml`](../pyproject.toml) e [`.vscode/settings.json`](../.vscode/settings.json): configurazioni per far riconoscere `.venv`, `tests/` e i pacchetti ROS 2 a VS Code / Pylance.
 - [`robot_agent.py`](../robot_agent.py): ✅ **Passi 1 e 2 completati + braccia/IK** (`RobotAgent` con controllo PD `@numba.njit`, inferenza `k1_walk.onnx` @ 50 Hz schedulata su `sim_time`, switching `rl_onnx` $\leftrightarrow$ `pinocchio_pd`, `com_height_offset`, CLIK 4-DoF mano destra, *Heading Hold* anche in frenata), verificato in [`tests/test_robot_agent.py`](../tests/test_robot_agent.py).
 - [`sim_rob.py`](../sim_rob.py): ✅ **Passi 1 e 2 + bugfix completati** (`SimRobNode` ROS 2 a 500 Hz con `namespace="robot"`, `use_rl=True`, `use_sim_time`, watchdog `0.5 s`, forwarding completo braccia/IK/backend, `JointState` >22 giunti e shutdown pulito `SIGINT`), verificato in [`tests/test_sim_rob.py`](../tests/test_sim_rob.py).
-- [`perceptor.py`](../perceptor.py): ✅ **Passo 3 completato** (`Perceptor` ROS 2 a 30 Hz con deproiezione 3D della depth camera nel frame `trunk`, supporto `32FC1`/`16UC1`, filtro pavimento `z_world`, corridoio spalle `±0.22 m`, freno immediato su ostacoli/`vy`/`head_yaw`, watchdog e CLI `--vx`), verificato in [`tests/test_perceptor.py`](../tests/test_perceptor.py) e Gazebo Sim 10.
-- [`brain.py`](../brain.py): ⏳ **Da convertire da CoppeliaSim/MQTT a ROS 2 nel Passo 4**.
+- [`perceptor.py`](../perceptor.py): ✅ **Passo 3 + lookahead 2D/HSV completati** (`Perceptor` ROS 2 a 30 Hz con deproiezione 3D della depth camera nel frame `trunk`, supporto `32FC1`/`16UC1`, filtro pavimento `z_world`, corridoio spalle `±0.22 m`, `gaze_distance`, `front_dead_end`, target rosso HSV, freno immediato su ostacoli/`vy`/`head_yaw`, watchdog e CLI `--vx`), verificato in [`tests/test_perceptor.py`](../tests/test_perceptor.py) e Gazebo Sim 10.
+- [`brain.py`](../brain.py) + [`risolutore_labirinto.py`](../risolutore_labirinto.py): ✅ **Passo 4 completato** (`Brain` ROS 2 a 20 Hz `sense -> plan -> act` con `use_sim_time` e libreria pura Python `RisolutoreLabirinto`: scansione attiva testa `±0.92 rad`, svolte cardinali 90°/180°, memoria topologica Trémaux, lookahead 2D vicoli ciechi/curve a L e visual homing RGB HSV), verificati in [`tests/test_brain.py`](../tests/test_brain.py), [`tests/test_risolutore_labirinto.py`](../tests/test_risolutore_labirinto.py) e Gazebo Sim 10 su [`k1_labyrinth.sdf`](../src/booster_k1_sim/worlds/k1_labyrinth.sdf) con viewer PyQt6 [`k1_camera_viewer.py`](../src/booster_k1_sim/scripts/k1_camera_viewer.py).
 
 ---
 
@@ -103,7 +103,7 @@ Separare `robot_agent.py` da `sim_rob.py` mantiene il calcolo matematico isolato
   - **Passo 2 (completato e verificato in Gazebo Sim 10)**: `_update_policy_target()` esegue [`k1_walk.onnx`](../src/booster_k1_control/models/k1_walk.onnx) con `onnxruntime` ogni `0.02 s` di tempo di simulazione (`50 Hz` su loop `500 Hz`) su finestra `10 x 69 = 690`, con rampa dolce *slew-rate* e *Heading Hold* su yaw IMU; insieme all'inerzia riflessa dei rotori in [`k1_22dof_gazebo.urdf.xacro`](../src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro), il robot cammina stabilmente in Gazebo senza cadere.
 - **Librerie importate**: `math`, `numpy as np`, `numba`, `onnxruntime as ort`, `pathlib.Path`.
 
-### 2) [`sim_rob.py`](../sim_rob.py) — Il nodo ROS 2 di basso livello (`SIM_ROB` — ✅ Passo 1 + CLI RL Passo 2)
+### 2) [`sim_rob.py`](../sim_rob.py) — Il nodo ROS 2 di basso livello (`SIM_ROB` — ✅ Passi 1 e 2 + bugfix completati)
 
 - **Cosa è stato implementato**: via `Simulator` e `paho.mqtt`, al loro posto la classe `SimRobNode(Node)` con `self._agent = RobotAgent(use_rl=use_rl, kd_scale=0.0)`, testata in [`tests/test_sim_rob.py`](../tests/test_sim_rob.py).
 - **Metodi implementati**:
@@ -142,20 +142,26 @@ Separare `robot_agent.py` da `sim_rob.py` mantiene il calcolo matematico isolato
   from booster_k1_interfaces.msg import ActuationMiddle, BrainCommand, Percepts, RobotSensors
   ```
 
-### 4) [`brain.py`](../brain.py) — La logica decisionale (`Controller`)
+### 4) [`brain.py`](../brain.py) + [`risolutore_labirinto.py`](../risolutore_labirinto.py) — La logica decisionale (`Controller` — ✅ Passo 4 completato)
 
-- **Cosa riciclare dal vecchio `brain.py`**:
-  - Quasi tutta la struttura logica: il ciclo **`sense() -> plan() -> act()`** dentro `step()` e il confronto tra `min_left`, `min_right` e una soglia di sicurezza. (In [`PLAN.md`](./PLAN.md) è previsto `py_trees` per alberi comportamentali avanzati, ma per partire in modo incrementale la classe `Brain` con `sense/plan/act` va benissimo).
-- **Cosa cambia in pratica**:
-  - In `sense()` salva l'ultimo messaggio `Percepts` ricevuto da `"percepts"` (`/robot/percepts`, che contiene già `obstacle_dist_left`, `obstacle_dist_center`, `obstacle_dist_right`).
-  - In `plan()` invece di stringhe `"forward"` / `"right"` / `"left"`, sceglie velocità numeriche (es. `vx=0.3, wz=0.0` per avanzare, oppure `vx=0.0, wz=±0.5` per ruotare).
-  - In `act()` pubblica `BrainCommand` su `"commands"` (`/robot/commands`).
-- **Librerie da importare**:
+- **Architettura modulare (separazione nodo ROS 2 vs algoritmo)**:
+  - [`brain.py`](../brain.py) implementa `Brain(Node)` (`brain_node`, `namespace="robot"`, timer `20 Hz`, `use_sim_time=True` da CLI con `--wall-time`, shutdown pulito `SIGINT`/`SIGTERM`), eseguendo il ciclo **`sense() -> plan() -> act()`**.
+  - [`risolutore_labirinto.py`](../risolutore_labirinto.py) isola la classe pura Python `RisolutoreLabirinto` (zero import ROS 2, riutilizzabile in futuri Behavior Tree `py_trees`): compatibile sia in modalità classica reattiva (fallback), sia in modalità autonoma completa con scansione attiva della testa (`±0.92 rad` su `gaze_distance`), svolte cardinali 90°/180°, memoria bidirezionale di Trémaux, lookahead 2D su vicoli ciechi (`front_dead_end`, Taglio 1) e curve a L evidenti (Taglio 2), più inseguimento visivo della sfera rossa (`track_target` / `arrived`).
+- **Scambio topic ROS 2**:
+  - Sottoscrive `"percepts"` (`/robot/percepts`, `Percepts.msg`) in `_on_percepts()` / `sense()`.
+  - Pubblica `"commands"` (`/robot/commands`, `BrainCommand.msg` con `cmd_vx`, `cmd_vy`, `cmd_wz`, `head_yaw`, `head_pitch`, `active_behavior`, `emergency_stop`) in `act()`.
+- **Librerie importate in `brain.py`**:
 
   ```python
+  import argparse
+  import signal
+
   import rclpy
   from rclpy.node import Node
-  from booster_k1_interfaces.msg import BrainCommand, Goal, Percepts
+  from rclpy.parameter import Parameter
+
+  from booster_k1_interfaces.msg import BrainCommand, Percepts
+  from risolutore_labirinto import STATO_ERRORE, RisolutoreLabirinto
   ```
 
 ---
@@ -166,5 +172,5 @@ Per procedere in modo graduale e verificare ogni pezzo su Gazebo prima di passar
 
 1. ✅ **Passo 1 (Stare in piedi — Completato)**: implementati [`robot_agent.py`](../robot_agent.py) (`RobotAgent` PD @ 500 Hz) e [`sim_rob.py`](../sim_rob.py) (`SimRobNode` ROS 2), verificati con `pytest -v` e pronti per l'avvio con Gazebo (`python sim_rob.py --no-rl`).
 2. ✅ **Passo 2 (Camminare — Completato e verificato su Gazebo)**: implementata in [`robot_agent.py`](../robot_agent.py) l'inferenza di [`k1_walk.onnx`](../src/booster_k1_control/models/k1_walk.onnx) dentro `_update_policy_target()` con rampa velocità, *Heading Hold*, scheduling a 50 Hz su `sim_time`, smorzamento implicito e inerzia riflessa dei rotori in [`k1_22dof_gazebo.urdf.xacro`](../src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro); verificata in Gazebo headless (`vx=0.0`, `--vx 0.4`, `--vx 0.3 --wz 0.5`) e coperta da `pytest -v`.
-3. ✅ **Passo 3 (`perceptor.py` — Completato e verificato su Gazebo)**: implementato [`perceptor.py`](../perceptor.py) con deproiezione 3D della depth camera, frenata anticollisione immediata, watchdog e CLI standalone (`python sim_rob.py` + `python perceptor.py --vx 0.4` + `ros2 launch booster_k1_sim bringup.launch.py`).
-4. ⏳ **Passo 4 (`brain.py`)**: convertire [`brain.py`](../brain.py) (`sense -> plan -> act`) a ROS 2 per far muovere il robot nell'arena evitando gli ostacoli.
+3. ✅ **Passo 3 (`perceptor.py` — Completato e verificato su Gazebo)**: implementato [`perceptor.py`](../perceptor.py) con deproiezione 3D della depth camera, `gaze_distance`, `front_dead_end`, target rosso HSV, frenata anticollisione immediata, watchdog e CLI standalone (`python sim_rob.py` + `python perceptor.py --vx 0.4` + `ros2 launch booster_k1_sim bringup.launch.py`).
+4. ✅ **Passo 4 (`brain.py` + `risolutore_labirinto.py` — Completato e verificato su Gazebo)**: convertito [`brain.py`](../brain.py) (`sense -> plan -> act` @ 20 Hz) a ROS 2 con risolutore Trémaux + scansione testa + lookahead 2D nel labirinto 9×9 [`k1_labyrinth.sdf`](../src/booster_k1_sim/worlds/k1_labyrinth.sdf) e viewer duale PyQt6 [`k1_camera_viewer.py`](../src/booster_k1_sim/scripts/k1_camera_viewer.py).

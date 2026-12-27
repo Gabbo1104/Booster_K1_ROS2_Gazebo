@@ -1,0 +1,65 @@
+x-booster-common: &booster-common
+  image: booster-k1-ros2:lyrical
+  build:
+    context: .
+    dockerfile: Dockerfile
+  shm_size: "1gb"
+  ipc: shareable
+  working_dir: /workspace
+  environment: &booster-env
+    ROS_AUTOMATIC_DISCOVERY_RANGE: LOCALHOST
+    HEADLESS: ${HEADLESS:-false}
+    CAMERA_VIEW: ${CAMERA_VIEW:-true}
+    WORLD: ${WORLD:-k1_arena}
+    DEMO_MODE: ${DEMO_MODE:-walk}
+    DEMO_VX: ${DEMO_VX:-0.4}
+    DEMO_VY: ${DEMO_VY:-0.0}
+    DEMO_WZ: ${DEMO_WZ:-0.0}
+    ENABLE_BRAIN: ${ENABLE_BRAIN:-false}
+    USE_FASTDDS_SHM: ${USE_FASTDDS_SHM:-true}
+    ROBOT_NS: ${ROBOT_NS:-robot}
+  volumes:
+    - .:/workspace
+    - booster_colcon_build:/workspace/build
+    - booster_colcon_install:/workspace/install
+    - booster_colcon_log:/workspace/log
+    - booster_numba_cache:/home/ubuntu/.cache/numba
+
+services:
+  demo:
+    <<: *booster-common
+    container_name: booster_k1_demo
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    command: ["bash", "/workspace/docker/demo_launch.sh"]
+    stdin_open: true
+    tty: true
+
+  dev:
+    <<: *booster-common
+    container_name: booster_k1_dev
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    command: ["sleep", "infinity"]
+    stdin_open: true
+    tty: true
+
+  test:
+    <<: *booster-common
+    container_name: booster_k1_test
+    command:
+      - bash
+      - -c
+      - >-
+        xacro src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro > /tmp/k1_check.urdf &&
+        check_urdf /tmp/k1_check.urdf > /dev/null &&
+        gz sdf -p /tmp/k1_check.urdf > /dev/null &&
+        pytest -v &&
+        ruff format --check . &&
+        ruff check .
+
+volumes:
+  booster_colcon_build:
+  booster_colcon_install:
+  booster_colcon_log:
+  booster_numba_cache:

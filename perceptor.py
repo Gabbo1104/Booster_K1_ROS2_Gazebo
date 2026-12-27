@@ -16,6 +16,7 @@ import math
 import signal
 import time
 
+import cv2
 import numpy as np
 import rclpy
 from cv_bridge import CvBridge
@@ -145,6 +146,236 @@ def _calcolo_distanze_settori(
     return distanze[0], distanze[1], distanze[2]
 
 
+def _calcolo_profondita_sguardo(
+    depth_m: np.ndarray,
+    d_min: float = 0.15,
+    d_max: float = 10.0,
+    head_yaw: float = 0.0,
+    head_pitch: float = 0.0,
+    trunk_roll: float = 0.0,
+    trunk_pitch: float = 0.0,
+    com_height: float = 0.54,
+    z_min: float = 0.10,
+    z_max: float = 1.30,
+) -> float:
+    """Misura la profondita' libera lungo la direzione in cui sta guardando la testa."""
+    if depth_m.ndim != 2 or depth_m.shape[0] < 1 or depth_m.shape[1] < 3:
+        return float(d_max)
+
+    h_img, w_img = depth_m.shape
+    valid_roi = np.isfinite(depth_m) & (depth_m >= d_min) & (depth_m < d_max - 1e-3)
+    roi_safe = np.where(valid_roi, depth_m, np.float32(0.0))
+
+    fx = (w_img * 0.5) / math.tan(CAM_HFOV * 0.5)
+    fy = fx
+    cx = w_img * 0.5
+    cy = h_img * 0.5
+    u_norm = ((np.arange(w_img, dtype=np.float32) - cx) / fx)[np.newaxis, :]
+    v_norm = ((np.arange(h_img, dtype=np.float32) - cy) / fy)[:, np.newaxis]
+
+    x_cam = roi_safe
+    y_cam = -u_norm * roi_safe
+    z_cam = -v_norm * roi_safe
+
+    cos_c, sin_c = math.cos(CAM_FIXED_PITCH), math.sin(CAM_FIXED_PITCH)
+    x_p = cos_c * x_cam + sin_c * z_cam + 0.053617
+    y_p = y_cam - 0.0115
+    z_p = -sin_c * x_cam + cos_c * z_cam + 0.10231
+
+    cos_p, sin_p = math.cos(head_pitch), math.sin(head_pitch)
+    x1 = cos_p * x_p + sin_p * z_p
+    y1 = y_p
+    z1 = -sin_p * x_p + cos_p * z_p + 0.033
+
+    cos_y, sin_y = math.cos(head_yaw), math.sin(head_yaw)
+    x_body = cos_y * x1 - sin_y * y1 + 0.0056
+    y_body = sin_y * x1 + cos_y * y1
+    z_body = z1 + 0.2149
+
+    h_trunk = com_height if com_height > 0.15 else 0.54
+    rot_rp = Rotation.from_euler("xyz", [trunk_roll, trunk_pitch, 0.0], degrees=False).as_matrix()
+    r2 = rot_rp[2, :]
+    z_world = h_trunk + float(r2[0]) * x_body + float(r2[1]) * y_body + float(r2[2]) * z_body
+
+    d_planar = np.hypot(x_body, y_body)
+    valid_obs = (
+        valid_roi
+        & (d_planar >= d_min)
+        & (d_planar <= d_max)
+        & (z_world >= z_min)
+        & (z_world <= z_max)
+    )
+
+    if head_yaw >= 0.35:
+        lane = valid_obs & (y_body >= 0.25) & (x_body >= -0.15) & (x_body <= 0.45)
+        if int(np.count_nonzero(lane)) < 8:
+            return float(d_max)
+        return float(np.percentile(y_body[lane], 15.0))
+    if head_yaw <= -0.35:
+        lane = valid_obs & (y_body <= -0.25) & (x_body >= -0.15) & (x_body <= 0.45)
+        if int(np.count_nonzero(lane)) < 8:
+            return float(d_max)
+        return float(np.percentile(-y_body[lane], 15.0))
+
+    lane = valid_obs & (x_body >= 0.15) & (np.abs(y_body) <= 0.30)
+    if int(np.count_nonzero(lane)) < 8:
+        return float(d_max)
+    return float(np.percentile(x_body[lane], 15.0))
+
+
+def _rileva_vicolo_cieco_frontale(
+    depth_m: np.ndarray,
+    d_min: float = 0.15,
+    d_max: float = 10.0,
+    head_yaw: float = 0.0,
+    head_pitch: float = 0.0,
+    trunk_roll: float = 0.0,
+    trunk_pitch: float = 0.0,
+    com_height: float = 0.54,
+    z_min: float = 0.10,
+    z_max: float = 1.30,
+) -> bool:
+    """Rileva se il corridoio frontale (1.45-4.20 m) e' un vicolo cieco chiuso sui 3 lati."""
+    if abs(head_yaw) > 0.22 or depth_m.ndim != 2 or depth_m.size == 0:
+        return False
+
+    h_img, w_img = depth_m.shape
+    valid_roi = np.isfinite(depth_m) & (depth_m >= d_min) & (depth_m < d_max - 1e-3)
+    roi_safe = np.where(valid_roi, depth_m, np.float32(0.0))
+
+    fx = (w_img * 0.5) / math.tan(CAM_HFOV * 0.5)
+    fy = fx
+    cx = w_img * 0.5
+    cy = h_img * 0.5
+    u_norm = ((np.arange(w_img, dtype=np.float32) - cx) / fx)[np.newaxis, :]
+    v_norm = ((np.arange(h_img, dtype=np.float32) - cy) / fy)[:, np.newaxis]
+
+    x_cam = roi_safe
+    y_cam = -u_norm * roi_safe
+    z_cam = -v_norm * roi_safe
+
+    cos_c, sin_c = math.cos(CAM_FIXED_PITCH), math.sin(CAM_FIXED_PITCH)
+    x_p = cos_c * x_cam + sin_c * z_cam + 0.053617
+    y_p = y_cam - 0.0115
+    z_p = -sin_c * x_cam + cos_c * z_cam + 0.10231
+
+    cos_p, sin_p = math.cos(head_pitch), math.sin(head_pitch)
+    x1 = cos_p * x_p + sin_p * z_p
+    y1 = y_p
+    z1 = -sin_p * x_p + cos_p * z_p + 0.033
+
+    cos_y, sin_y = math.cos(head_yaw), math.sin(head_yaw)
+    x_body = cos_y * x1 - sin_y * y1 + 0.0056
+    y_body = sin_y * x1 + cos_y * y1
+    z_body = z1 + 0.2149
+
+    h_trunk = com_height if com_height > 0.15 else 0.54
+    rot_rp = Rotation.from_euler("xyz", [trunk_roll, trunk_pitch, 0.0], degrees=False).as_matrix()
+    r2 = rot_rp[2, :]
+    z_world = h_trunk + float(r2[0]) * x_body + float(r2[1]) * y_body + float(r2[2]) * z_body
+
+    d_planar = np.hypot(x_body, y_body)
+    valid_obs = (
+        valid_roi
+        & (x_body >= 0.20)
+        & (d_planar >= d_min)
+        & (d_planar <= d_max)
+        & (z_world >= z_min)
+        & (z_world <= z_max)
+    )
+
+    center_lane = valid_obs & (np.abs(y_body) <= 0.30) & (x_body >= 0.80)
+    if int(np.count_nonzero(center_lane)) < 25:
+        return False
+
+    d_end = float(np.percentile(x_body[center_lane], 20.0))
+    if d_end < 1.45 or d_end > 4.20:
+        return False
+
+    x_start = 0.85
+    x_stop = d_end - 0.20
+    if x_stop - x_start < 0.35:
+        return False
+
+    edges = list(np.arange(x_start, x_stop + 1e-3, 0.45))
+    if len(edges) < 2 or edges[-1] < x_stop - 0.15:
+        edges.append(x_stop)
+
+    for x0, x1 in zip(edges[:-1], edges[1:], strict=True):
+        in_slice = valid_obs & (x_body >= x0) & (x_body <= x1)
+        n_left = int(np.count_nonzero(in_slice & (y_body >= 0.46) & (y_body <= 0.92)))
+        n_right = int(np.count_nonzero(in_slice & (y_body <= -0.46) & (y_body >= -0.92)))
+        if n_left < 10 or n_right < 10:
+            return False
+
+    back_wall = valid_obs & (np.abs(x_body - d_end) <= 0.28) & (np.abs(y_body) <= 0.45)
+    return int(np.count_nonzero(back_wall)) >= 30
+
+
+def _rileva_target_rosso_hsv(
+    rgb: np.ndarray | None,
+    depth_m: np.ndarray | None,
+    head_yaw: float = 0.0,
+    head_pitch: float = 0.0,
+    min_pixels: int = 18,
+) -> tuple[bool, tuple[float, float, float], float, float]:
+    """Rileva la sfera rossa in HSV e stima posa 3D/bearing/distanza nel frame trunk."""
+    if rgb is None or rgb.ndim != 3 or rgb.shape[2] != 3 or rgb.size == 0:
+        return False, (0.0, 0.0, 0.0), 0.0, 0.0
+
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    mask = (
+        ((hsv[:, :, 0] <= 12) | (hsv[:, :, 0] >= 168))
+        & (hsv[:, :, 1] >= 120)
+        & (hsv[:, :, 2] >= 70)
+    )
+    n_px = int(np.count_nonzero(mask))
+    if n_px < min_pixels:
+        return False, (0.0, 0.0, 0.0), 0.0, 0.0
+
+    ys, xs = np.nonzero(mask)
+    u_c = float(np.mean(xs))
+    v_c = float(np.mean(ys))
+    h_img, w_img = rgb.shape[:2]
+    fx = (w_img * 0.5) / math.tan(CAM_HFOV * 0.5)
+    fy = fx
+    cx = w_img * 0.5
+    cy = h_img * 0.5
+
+    d_cam: float | None = None
+    if depth_m is not None and depth_m.shape == (h_img, w_img):
+        vals = depth_m[mask]
+        valid_d = vals[np.isfinite(vals) & (vals >= 0.10) & (vals < 9.95)]
+        if valid_d.size >= 4:
+            d_cam = float(np.median(valid_d))
+    if d_cam is None:
+        r_px = math.sqrt(n_px / math.pi)
+        d_cam = float((fx * 0.18) / max(r_px, 1.0))
+
+    x_cam = d_cam
+    y_cam = -((u_c - cx) / fx) * d_cam
+    z_cam = -((v_c - cy) / fy) * d_cam
+
+    cos_c, sin_c = math.cos(CAM_FIXED_PITCH), math.sin(CAM_FIXED_PITCH)
+    x_p = cos_c * x_cam + sin_c * z_cam + 0.053617
+    y_p = y_cam - 0.0115
+    z_p = -sin_c * x_cam + cos_c * z_cam + 0.10231
+
+    cos_p, sin_p = math.cos(head_pitch), math.sin(head_pitch)
+    x1 = cos_p * x_p + sin_p * z_p
+    y1 = y_p
+    z1 = -sin_p * x_p + cos_p * z_p + 0.033
+
+    cos_y, sin_y = math.cos(head_yaw), math.sin(head_yaw)
+    tx_body = cos_y * x1 - sin_y * y1 + 0.0056
+    ty_body = sin_y * x1 + cos_y * y1
+    tz_body = z1 + 0.2149
+
+    dist_planar = float(math.hypot(tx_body, ty_body))
+    bearing_yaw = float(math.atan2(ty_body, tx_body))
+    return True, (float(tx_body), float(ty_body), float(tz_body)), bearing_yaw, dist_planar
+
+
 # Funzione per calcolare il fattore di rallentamento (0.0..1.0) davanti a un ostacolo
 def _calcolo_scala_ostacolo(
     dist_center: float,
@@ -200,9 +431,17 @@ class Perceptor(Node):
         self._dist_left: float = 10.0
         self._dist_center: float = 10.0
         self._dist_right: float = 10.0
+        self._gaze_distance: float = 10.0
+        self._front_dead_end: bool = False
+        self._last_depth_m: np.ndarray | None = None
         self._has_depth: bool = False
         self._last_depth_time: float | None = None
         self._depth_stale_warned: bool = False
+
+        # 2b. Ultimo frame RGB acquisito passivamente da /rgbd_camera/image (per usi futuri/Brain)
+        self._last_rgb: np.ndarray | None = None
+        self._has_rgb: bool = False
+        self._last_rgb_time: float | None = None
 
         # 3. Ultimo comando dal Brain, watchdog, comando CLI e media mobile esponenziale
         self._last_cmd: BrainCommand | None = None
@@ -229,6 +468,7 @@ class Perceptor(Node):
         # 5. Subscriber (da SIM_ROB, dal Brain e dalla depth camera di Gazebo)
         self.create_subscription(RobotSensors, "sensors", self._on_sensors, 10)
         self.create_subscription(BrainCommand, "commands", self._on_commands, 10)
+        self.create_subscription(Image, "/rgbd_camera/image", self._on_rgb_image, 1)
         self.create_subscription(Image, "/rgbd_camera/depth_image", self._on_depth_image, 1)
 
         # 6. Timer del ciclo principale (30 Hz -> ogni ~0.033 s esegue step())
@@ -283,6 +523,13 @@ class Perceptor(Node):
             self._head_yaw = float(msg.joint_pos[0])
             self._head_pitch = float(msg.joint_pos[1])
 
+    def _on_rgb_image(self, msg: Image) -> None:
+        """Acquisisce passivamente l'ultimo frame RGB da /rgbd_camera/image senza elaborarlo."""
+        rgb_raw = self._bridge.imgmsg_to_cv2(msg, desired_encoding="rgb8")
+        self._last_rgb = np.array(rgb_raw, dtype=np.uint8, copy=True)
+        self._has_rgb = True
+        self._last_rgb_time = self._now_sec()
+
     def _on_depth_image(self, msg: Image) -> None:
         """Aggiorna la depth map (32FC1 in m o 16UC1 in mm) e le 3 distanze minime."""
         depth_raw = self._bridge.imgmsg_to_cv2(msg, desired_encoding="passthrough")
@@ -293,10 +540,27 @@ class Perceptor(Node):
         else:
             depth_m = arr.astype(np.float32)
 
+        self._last_depth_m = depth_m
         self._has_depth = True
         self._last_depth_time = self._now_sec()
         self._depth_stale_warned = False
         self._dist_left, self._dist_center, self._dist_right = _calcolo_distanze_settori(
+            depth_m,
+            head_yaw=self._head_yaw,
+            head_pitch=self._head_pitch,
+            trunk_roll=self._roll,
+            trunk_pitch=self._pitch,
+            com_height=self._com_height,
+        )
+        self._gaze_distance = _calcolo_profondita_sguardo(
+            depth_m,
+            head_yaw=self._head_yaw,
+            head_pitch=self._head_pitch,
+            trunk_roll=self._roll,
+            trunk_pitch=self._pitch,
+            com_height=self._com_height,
+        )
+        self._front_dead_end = _rileva_vicolo_cieco_frontale(
             depth_m,
             head_yaw=self._head_yaw,
             head_pitch=self._head_pitch,
@@ -331,6 +595,22 @@ class Perceptor(Node):
         msg.obstacle_dist_left = self._dist_left
         msg.obstacle_dist_center = self._dist_center
         msg.obstacle_dist_right = self._dist_right
+        msg.head_yaw = self._head_yaw
+        msg.gaze_distance = self._gaze_distance
+
+        det, (tx, ty, tz), bearing, tdist = _rileva_target_rosso_hsv(
+            self._last_rgb,
+            self._last_depth_m,
+            head_yaw=self._head_yaw,
+            head_pitch=self._head_pitch,
+        )
+        msg.target_detected = det
+        msg.target_pos_body.x = tx
+        msg.target_pos_body.y = ty
+        msg.target_pos_body.z = tz
+        msg.target_bearing_yaw = bearing
+        msg.target_distance = tdist
+        msg.front_dead_end = bool(self._front_dead_end and not det)
 
         self._percepts_pub.publish(msg)
 

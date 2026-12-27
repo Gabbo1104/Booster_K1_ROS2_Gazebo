@@ -1,0 +1,38 @@
+{
+  "name": "Booster K1 (ROS 2 Lyrical + Gazebo Sim 10)",
+  "dockerComposeFile": [
+    "../docker-compose.yml"
+  ],
+  "service": "dev",
+  "workspaceFolder": "/workspace",
+  "remoteUser": "ubuntu",
+  "updateRemoteUserUID": true,
+  "forwardPorts": [
+    8080
+  ],
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "charliermarsh.ruff"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/opt/booster_venv/bin/python",
+        "python.terminal.activateEnvironment": true,
+        "ruff.interpreter": [
+          "/opt/booster_venv/bin/python"
+        ],
+        "python.analysis.extraPaths": [
+          "/opt/booster_venv/lib/python3.14/site-packages",
+          "/opt/ros/lyrical/lib/python3.14/site-packages",
+          "/usr/lib/python3/dist-packages",
+          "/workspace/install/booster_k1_interfaces/lib/python3.14/site-packages",
+          "/opt/booster_ws/install/booster_k1_interfaces/lib/python3.14/site-packages",
+          "/workspace/src/booster_k1_control"
+        ],
+        "editor.formatOnSave": true,
+        "files.trimTrailingWhitespace": true
+      }
+    }
+  }
+}

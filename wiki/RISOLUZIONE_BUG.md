@@ -52,18 +52,18 @@ Documento di riepilogo di tutti i **13 bug** rilevati durante l'audit delle Fasi
 
 ```python
 # src/booster_k1_sim/launch/bringup.launch.py (due spawner separati)
-    jsb_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        name="spawner_joint_state_broadcaster",
-        arguments=["joint_state_broadcaster", "--controller-manager", "/controller_manager", ...],
-    )
-    jec_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        name="spawner_joint_effort_controller",
-        arguments=["joint_effort_controller", "--controller-manager", "/controller_manager", ...],
-    )
+jsb_spawner = Node(
+    package="controller_manager",
+    executable="spawner",
+    name="spawner_joint_state_broadcaster",
+    arguments=["joint_state_broadcaster", "--controller-manager", "/controller_manager", ...],
+)
+jec_spawner = Node(
+    package="controller_manager",
+    executable="spawner",
+    name="spawner_joint_effort_controller",
+    arguments=["joint_effort_controller", "--controller-manager", "/controller_manager", ...],
+)
 ```
 
 **Codice finale corretto (`cm_params_files.yaml.in` + `CMakeLists.txt` + `k1_22dof_gazebo.urdf.xacro` + `bringup.launch.py`):**
@@ -96,22 +96,22 @@ controller_manager:
 
 ```python
 # src/booster_k1_sim/launch/bringup.launch.py
-    controllers_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        name="spawner_controllers",
-        output="screen",
-        arguments=[
-            "joint_state_broadcaster",
-            "joint_effort_controller",
-            "--controller-manager",
-            "/controller_manager",
-            "--param-file",
-            controllers_yaml_path,
-            "--controller-manager-timeout",
-            "30",
-        ],
-    )
+controllers_spawner = Node(
+    package="controller_manager",
+    executable="spawner",
+    name="spawner_controllers",
+    output="screen",
+    arguments=[
+        "joint_state_broadcaster",
+        "joint_effort_controller",
+        "--controller-manager",
+        "/controller_manager",
+        "--param-file",
+        controllers_yaml_path,
+        "--controller-manager-timeout",
+        "30",
+    ],
+)
 ```
 
 ---
@@ -133,7 +133,7 @@ import onnxruntime as ort
 import torch
 
 
-def _infer_input_dim(actor: torch.nn.Module) -> int:
+def _infer_input_dim(actor: torch.nn.Module) -> int: ...
 ```
 
 **Codice finale corretto (`scripts/export_k1_onnx.py`):**
@@ -157,7 +157,7 @@ def _infer_input_dim(actor: torch.nn.Module) -> int:
 # [tool.uv.sources]
 # torch = { index = "pytorch-cpu" }
 # ///
-...
+# ...
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -197,32 +197,26 @@ def export_and_validate(pt_path: Path, onnx_path: Path) -> None:
 **Codice precedente (`scripts/export_k1_onnx.py`):**
 
 ```python
-            if has_norm:
-                mean_key = next(k for k in buffers if "mean" in k.lower())
-                var_or_std_key = next(
-                    k for k in buffers if "std" in k.lower() or "var" in k.lower()
-                )
-...
-            layer_indices = sorted(
-                {
-                    int(k.split(".")[1])
-                    for k in params
-                    if k.endswith(".weight") and k.split(".")[1].isdigit()
-                }
-            )
-            layers: list[torch.nn.Module] = []
-            act_cls: type[torch.nn.Module] = torch.nn.ELU
-            if "relu" in code_str.lower() and "elu" not in code_str.lower():
-                act_cls = torch.nn.ReLU
-            elif "tanh" in code_str.lower() and "elu" not in code_str.lower():
-                act_cls = torch.nn.Tanh
-            elif "silu" in code_str.lower():
-                act_cls = torch.nn.SiLU
+if has_norm:
+    mean_key = next(k for k in buffers if "mean" in k.lower())
+    var_or_std_key = next(k for k in buffers if "std" in k.lower() or "var" in k.lower())
+# ...
+layer_indices = sorted(
+    {int(k.split(".")[1]) for k in params if k.endswith(".weight") and k.split(".")[1].isdigit()}
+)
+layers: list[torch.nn.Module] = []
+act_cls: type[torch.nn.Module] = torch.nn.ELU
+if "relu" in code_str.lower() and "elu" not in code_str.lower():
+    act_cls = torch.nn.ReLU
+elif "tanh" in code_str.lower() and "elu" not in code_str.lower():
+    act_cls = torch.nn.Tanh
+elif "silu" in code_str.lower():
+    act_cls = torch.nn.SiLU
 
-            prefix = next(iter(k for k in params if k.endswith(".weight"))).split(".")[0]
-            for idx, layer_idx in enumerate(layer_indices):
-                w = params[f"{prefix}.{layer_idx}.weight"].detach().clone().float()
-                b = params[f"{prefix}.{layer_idx}.bias"].detach().clone().float()
+prefix = next(iter(k for k in params if k.endswith(".weight"))).split(".")[0]
+for idx, layer_idx in enumerate(layer_indices):
+    w = params[f"{prefix}.{layer_idx}.weight"].detach().clone().float()
+    b = params[f"{prefix}.{layer_idx}.bias"].detach().clone().float()
 ```
 
 **Codice finale corretto (`scripts/export_k1_onnx.py`):**
@@ -245,18 +239,20 @@ def _detect_activation_name(code_str: str) -> str:
 def _natural_layer_key(weight_key: str) -> tuple[int | str, ...]:
     stem = weight_key.removesuffix(".weight")
     return tuple(int(part) if part.isdigit() else part for part in stem.split("."))
-...
-    act_cls = act_map[_detect_activation_name(code_str)]
-    linear_weight_keys = sorted(
-        (
-            k
-            for k, v in params.items()
-            if k.endswith(".weight") and v.ndim == 2 and f"{k.removesuffix('.weight')}.bias" in params
-        ),
-        key=_natural_layer_key,
-    )
-    if not linear_weight_keys:
-        raise RuntimeError("No Linear layers found in actor parameters")
+
+
+# ...
+act_cls = act_map[_detect_activation_name(code_str)]
+linear_weight_keys = sorted(
+    (
+        k
+        for k, v in params.items()
+        if k.endswith(".weight") and v.ndim == 2 and f"{k.removesuffix('.weight')}.bias" in params
+    ),
+    key=_natural_layer_key,
+)
+if not linear_weight_keys:
+    raise RuntimeError("No Linear layers found in actor parameters")
 ```
 
 ---
@@ -387,15 +383,15 @@ ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/hooks/booster_k1_descriptio
 ```
 
 ```python
-    ros_gz_bridge = Node(
-        package="ros_gz_bridge",
-        executable="parameter_bridge",
-        name="ros_gz_bridge",
-        output="screen",
-        sigterm_timeout="5",
-        sigkill_timeout="5",
-        parameters=[{"config_file": bridge_yaml_path, "use_sim_time": use_sim_time}],
-    )
+ros_gz_bridge = Node(
+    package="ros_gz_bridge",
+    executable="parameter_bridge",
+    name="ros_gz_bridge",
+    output="screen",
+    sigterm_timeout="5",
+    sigkill_timeout="5",
+    parameters=[{"config_file": bridge_yaml_path, "use_sim_time": use_sim_time}],
+)
 ```
 
 ---
