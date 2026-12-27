@@ -8,8 +8,8 @@
 
 | Simbolo | Significato | Moduli attuali |
 | :---: | :--- | :--- |
-| ✅ | **Completato e testato** | `Gazebo Sim 10`, [`robot_agent.py`](../robot_agent.py) *(Passi 1 e 2 + braccia/IK)*, [`sim_rob.py`](../sim_rob.py) *(Passi 1 e 2)*, [`perceptor.py`](../perceptor.py) *(Passo 3)* |
-| ⏳ | **Da convertire / implementare nei prossimi passi** | [`brain.py`](../brain.py) *(Passo 4)* |
+| ✅ | **Completato e testato** | `Gazebo Sim 10`, [`robot_agent.py`](../robot_agent.py) *(Passi 1 e 2 + braccia/IK)*, [`sim_rob.py`](../sim_rob.py) *(Passi 1 e 2)*, [`perceptor.py`](../perceptor.py) *(Passo 3 + lookahead 2D / HSV)*, [`brain.py`](../brain.py) e [`risolutore_labirinto.py`](../risolutore_labirinto.py) *(Passo 4)*, [`k1_camera_viewer.py`](../src/booster_k1_sim/scripts/k1_camera_viewer.py) |
+| ⏳ | **Estensioni opzionali future** | `/robot/goal` e `UserInterface` Web FastAPI/WebSocket *(Fase 6 estesa)* |
 
 ---
 
@@ -17,7 +17,7 @@
 
 ```mermaid
 flowchart TB
-    subgraph brain_box["Controller: brain.py — Brain (⏳ Passo 4)"]
+    subgraph brain_box["Controller: brain.py — Brain (✅ Passo 4)"]
         direction LR
         b_on_percepts["_on_percepts(msg)"]
         b_sense["sense()"]
@@ -28,10 +28,19 @@ flowchart TB
         b_step -.->|"esegue sense -> plan -> act"| b_sense
     end
 
+    subgraph maze_box["Controller (Puro Python): risolutore_labirinto.py — RisolutoreLabirinto (✅ Passo 4)"]
+        direction LR
+        mz_calc["calcola_passo(...)"]
+        mz_tremaux["_aggiorna_cella_tremaux / _scegli_uscita_tremaux"]
+        mz_turn["_calcola_turno_cardinale"]
+        mz_calc --> mz_tremaux
+        mz_calc --> mz_turn
+    end
+
     subgraph perc_box["Middle layer: perceptor.py — Perceptor (✅ Passo 3)"]
         direction LR
         p_on_sensors["_on_sensors(msg)"]
-        p_on_rgb["_on_rgb_image(img) (passivo)"]
+        p_on_rgb["_on_rgb_image(img) (target HSV)"]
         p_on_depth["_on_depth_image(img)"]
         p_on_cmd["_on_commands(msg)"]
         p_percept["percept()"]
@@ -39,6 +48,7 @@ flowchart TB
         p_step["step() @ 30 Hz"]
         p_stop["send_stop()"]
         p_on_sensors --> p_percept
+        p_on_rgb --> p_percept
         p_on_depth --> p_percept
         p_on_cmd --> p_actuation
         p_percept -.->|"ostacoli 3D -> safety"| p_actuation
@@ -88,7 +98,9 @@ flowchart TB
     p_actuation -->|"/robot/actuation_middle (ActuationMiddle)"| sr_cmd
     sr_pub_sens -->|"/robot/sensors (RobotSensors)"| p_on_sensors
 
-    %% Chiamate dirette Python: SimRobNode <-> RobotAgent
+    %% Chiamate dirette Python: Brain <-> RisolutoreLabirinto e SimRobNode <-> RobotAgent
+    b_plan -->|"chiama"| mz_calc
+    mz_calc -.->|"AzioneLabirinto"| b_plan
     sr_joints -->|"chiama"| ra_uj
     sr_joints -->|"chiama e legge 22 coppie"| ra_step
     sr_imu -->|"chiama"| ra_uimu
@@ -106,8 +118,7 @@ flowchart TB
     classDef doneNode fill:#e6f7ed,stroke:#2f855a,color:#1c4532
     classDef todoNode fill:#ebf8ff,stroke:#3182ce,color:#1a365d
 
-    class gz,ra_reset,ra_uj,ra_uimu,ra_setcmd,ra_fallen,ra_policy,ra_step,ra_pd,sr_joints,sr_imu,sr_odom,sr_cmd,sr_pub_sens,sr_zero,p_on_sensors,p_on_rgb,p_on_depth,p_on_cmd,p_percept,p_actuation,p_step,p_stop doneNode
-    class b_on_percepts,b_sense,b_plan,b_act,b_step todoNode
+    class gz,ra_reset,ra_uj,ra_uimu,ra_setcmd,ra_fallen,ra_policy,ra_step,ra_pd,sr_joints,sr_imu,sr_odom,sr_cmd,sr_pub_sens,sr_zero,p_on_sensors,p_on_rgb,p_on_depth,p_on_cmd,p_percept,p_actuation,p_step,p_stop,b_on_percepts,b_sense,b_plan,b_act,b_step,mz_calc,mz_tremaux,mz_turn doneNode
 ```
 
 ---
@@ -183,37 +194,42 @@ sequenceDiagram
 
 ---
 
-### Tabella 3 — [`perceptor.py`](../perceptor.py) (`Perceptor` + helper 3D/safety) — Stato: ✅ Passo 3 completato ([`tests/test_perceptor.py`](../tests/test_perceptor.py))
+### Tabella 3 — [`perceptor.py`](../perceptor.py) (`Perceptor` + helper 3D/HSV/safety) — Stato: ✅ Passo 3 + Lookahead 2D completati ([`tests/test_perceptor.py`](../tests/test_perceptor.py))
 
 | Funzione / Metodo | Topic in ingresso | Topic in uscita | Ruolo svolto nel Middle layer ROS 2 |
 | :--- | :--- | :--- | :--- |
 | `_quaternione_a_eulero(qx, qy, qz, qw)` | — | — | Converte quaternioni in `(roll, pitch, yaw)` con guardie `NaN`/inf/zero (`< 1e-12`). |
 | `_calcolo_distanze_settori(depth_m, ...)` | — | — | Deproietta 3D tutta l'immagine nel frame `trunk`, compensa roll/pitch/testa, scarta pavimento (`z_world < 0.10 m`) e calcola 5° percentile nei 3 settori (centro min `±0.22 m`). |
+| `_calcolo_profondita_sguardo(depth_m, ...)` | — | — | Calcola la profondità libera del corridoio lungo lo sguardo corrente della testa (`gaze_distance`, usata durante la scansione `±0.92 rad`). |
+| `_rileva_vicolo_cieco_frontale(depth_m, ...)` | — | — | Analizza la geometria 3D del corridoio frontale (`1.15–2.85 m`) per rilevare vicoli ciechi chiusi senza aperture laterali (`front_dead_end`). |
+| `_rileva_target_rosso_hsv(rgb, depth_m, ...)` | — | — | Rileva la sfera rossa target tramite soglia HSV sull'immagine RGB e stima bearing yaw e distanza dalla depth map. |
 | `_calcolo_scala_ostacolo(dist_center, ...)` | — | — | Rampa lineare `0.0..1.0` tra `stop_dist=0.45 m` e `slow_dist=1.20 m`. |
-| `__init__(namespace="robot", rate_hz=30.0, alpha=0.2, ...)` | Sensori, depth, comandi | `percepts`, `actuation_middle` | Configura `CvBridge`, watchdog `0.5 s`, depth timeout `1.0 s` e `use_sim_time`. |
+| `__init__(namespace="robot", rate_hz=30.0, alpha=0.2, ...)` | Sensori, RGB, depth, comandi | `percepts`, `actuation_middle` | Configura `CvBridge`, watchdog `0.5 s`, depth timeout `1.0 s` e `use_sim_time`. |
 | `_now_sec()` | — | — | Clock simulato se disponibile, altrimenti `time.monotonic()`. |
 | `_on_sensors(msg: RobotSensors)` | `/robot/sensors` *(relativo `"sensors"`)* | — | Salva posa odom, IMU `(roll, pitch, yaw)`, testa, `is_fallen` e applica CLI `init_cmd` dopo 1 s. |
-| `_on_rgb_image(msg: Image)` | `/rgbd_camera/image` | — | Acquisisce passivamente l'ultimo frame `rgb8` (`_last_rgb`, `_has_rgb`, `_last_rgb_time`) senza elaborarlo. |
-| `_on_depth_image(msg: Image)` | `/rgbd_camera/depth_image` | — | Decodifica `32FC1` (m) e `16UC1` (mm $\to$ m) e calcola `(dist_left, dist_center, dist_right)`. |
+| `_on_rgb_image(msg: Image)` | `/rgbd_camera/image` | — | Acquisisce l'ultimo frame `rgb8` (`_last_rgb`, `_has_rgb`, `_last_rgb_time`) per il rilevamento del target rosso HSV. |
+| `_on_depth_image(msg: Image)` | `/rgbd_camera/depth_image` | — | Decodifica `32FC1` (m) e `16UC1` (mm $\to$ m) e calcola distanze settori, `gaze_distance` e `front_dead_end`. |
 | `_on_commands(msg: BrainCommand)` | `/robot/commands` *(relativo `"commands"`)* | — | Memorizza l'ultimo `BrainCommand` e resetta il timer watchdog. |
-| `percept()` | — | `/robot/percepts` *(relativo `"percepts"`)* | Pubblica `Percepts` per il `Brain` (30 Hz). |
+| `percept()` | — | `/robot/percepts` *(relativo `"percepts"`)* | Pubblica `Percepts` completo (`obstacle_dist_*`, `head_yaw`, `gaze_distance`, `front_dead_end`, `target_*`) a 30 Hz. |
 | `actuation()` | — | `/robot/actuation_middle` *(relativo `"actuation_middle"`)* | Filtra `(vx, vy, wz, testa)` con EMA, applica freno immediato su ostacoli/`vy`/`head_yaw`, depth-stale e watchdog (30 Hz). |
 | `step()` | — | — | Chiama `percept()`, `actuation()` e logga telemetria sintetica a ~1 Hz. |
 | `send_stop()` / `main()` | — | `actuation_middle` (vel nulle) | CLI (`--vx..--head-*`, `--no-slowdown`, `--wall-time`, `--*-timeout`) + arresto sicuro su `SIGINT`. |
 
 ---
 
-### Tabella 4 — [`brain.py`](../brain.py) (`Brain`) — Stato: ⏳ Da convertire a ROS 2 (Passo 4)
+### Tabella 4 — [`brain.py`](../brain.py) (`Brain`) + [`risolutore_labirinto.py`](../risolutore_labirinto.py) (`RisolutoreLabirinto`) — Stato: ✅ Passo 4 completato ([`tests/test_brain.py`](../tests/test_brain.py), [`tests/test_risolutore_labirinto.py`](../tests/test_risolutore_labirinto.py))
 
-| Funzione / Metodo previsto | Topic in ingresso | Topic in uscita | Ruolo (ciclo `sense -> plan -> act`) |
+| File / Metodo | Topic in ingresso | Topic in uscita | Ruolo (ciclo `sense -> plan -> act` + risolutore a passi) |
 | :--- | :--- | :--- | :--- |
-| `__init__()` | Sottoscrive `"percepts"`, `"goal"` (`namespace="robot"`) | Crea publisher `"commands"` | Sostituisce il client MQTT del vecchio `Brain`. |
-| `_on_percepts(msg: Percepts)` | `/robot/percepts` *(relativo `"percepts"`)* | — | Salva l'ultimo stato ambientale percepito. |
-| `_on_goal(msg: Goal)` *(opzionale)* | `/robot/goal` *(relativo `"goal"`)* | — | Riceve obiettivi/modalità da terminale o UI. |
-| `sense()` | — | — | Acquisisce l'ultimo `Percepts` per il ciclo decisionale corrente. |
-| `plan()` | — | — | Decide `(cmd_vx, cmd_vy, cmd_wz)` in base agli ostacoli o al target. |
-| `act()` | — | `/robot/commands` *(relativo `"commands"`)* | Pubblica `BrainCommand` verso `Perceptor`. |
-| `step()` | — | — | Esegue in sequenza `sense()`, `plan()`, `act()` su timer (20 Hz). |
+| `Brain.__init__(...)` | Sottoscrive `"percepts"` (`namespace="robot"`) | Crea publisher `"commands"` | Configura nodo `brain_node` a 20 Hz, `use_sim_time` e istanza `RisolutoreLabirinto`. |
+| `Brain._on_percepts(msg: Percepts)` | `/robot/percepts` *(relativo `"percepts"`)* | — | Accoda il messaggio `Percepts` e attiva `_new_data = True`. |
+| `Brain.sense()` | — | — | Estrae l'ultimo `Percepts` ricevuto in `_current_percept` e svuota il buffer. |
+| `Brain.plan()` | — | — | Inoltra distanze, posa, `head_yaw`, `gaze_distance`, `front_dead_end` e target RGB a `RisolutoreLabirinto.calcola_passo(...)` preparando `BrainCommand`. |
+| `Brain.act()` | — | `/robot/commands` *(relativo `"commands"`)* | Pubblica `BrainCommand` con timestamp simulato verso `Perceptor` e logga a ~1 Hz. |
+| `Brain.step()` / `main()` | — | — | Esegue `sense() -> plan() -> act()` su timer (20 Hz); CLI `--namespace`, `--rate`, `--strategy`, `--vx`, `--wz`, `--seed`, `--wall-time` e shutdown pulito `SIGINT`. |
+| `RisolutoreLabirinto.calcola_passo(...)` | *(chiamata Python diretta)* | `AzioneLabirinto` | Gestisce caduta (`estop`), visual homing RGB (`track_target`/`arrived`), modalità classica reattiva (fallback), scansione attiva testa (`±0.92 rad`), Taglio 1 (`front_dead_end`), Taglio 2 (curve a L rapide) e svolte cardinali 90°/180°. |
+| `RisolutoreLabirinto._aggiorna_cella_tremaux(...)` / `_scegli_uscita_tremaux(...)` | *(chiamata interna)* | `(cella, dist)` / `dir` | Mantiene il conteggio bidirezionale degli archi `(cella, direzione)` e sceglie l'uscita migliore combinando Trémaux e profondità vista. |
+| `RisolutoreLabirinto._calcola_turno_cardinale(...)` | *(chiamata interna)* | `AzioneLabirinto` | Esegue rotazioni precise 90°/180° su `pose_yaw` evitando flip vicino a `±pi` e riallinea la testa prima di avanzare. |
 
 ---
 
@@ -229,6 +245,6 @@ sequenceDiagram
 | `/rgbd_camera/depth_image` | `sensor_msgs/msg/Image` | Gazebo (`rgbd_camera`) | `Perceptor._on_depth_image` | 30 Hz | ✅ Attivo |
 | `/robot/sensors` | `booster_k1_interfaces/msg/RobotSensors` | `SimRobNode._publish_sensors` | `Perceptor._on_sensors` | 100 Hz | ✅ Attivo |
 | `/robot/actuation_middle` | `booster_k1_interfaces/msg/ActuationMiddle` | `Perceptor.actuation` | `SimRobNode._on_actuation_middle` | 30 Hz | ✅ Attivo |
-| `/robot/percepts` | `booster_k1_interfaces/msg/Percepts` | `Perceptor.percept` | `Brain._on_percepts` | 30 Hz | ✅ Publisher attivo · ⏳ Brain (Passo 4) |
-| `/robot/commands` | `booster_k1_interfaces/msg/BrainCommand` | `Brain.act` | `Perceptor._on_commands` | 20 Hz | ✅ Subscriber attivo · ⏳ Brain (Passo 4) |
-| `/robot/goal` | `booster_k1_interfaces/msg/Goal` | Terminale / UI *(opzionale)* | `Brain._on_goal` | On-event | ⏳ Passo 4+ |
+| `/robot/percepts` | `booster_k1_interfaces/msg/Percepts` | `Perceptor.percept` | `Brain._on_percepts` | 30 Hz | ✅ Attivo |
+| `/robot/commands` | `booster_k1_interfaces/msg/BrainCommand` | `Brain.act` | `Perceptor._on_commands` | 20 Hz | ✅ Attivo |
+| `/robot/goal` | `booster_k1_interfaces/msg/Goal` | Terminale / UI *(opzionale)* | *(estensione Fase 6 / `py_trees`)* | On-event | ⏳ Opzionale |

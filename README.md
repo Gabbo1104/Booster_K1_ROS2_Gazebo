@@ -3,10 +3,10 @@
 Framework modulare ad alte prestazioni in **Python 3.14** per programmare il robot umanoide bipede **Booster K1 (22 DoF)** su **ROS 2 Lyrical** e **Gazebo Sim 10**, basato sull'architettura a 3 livelli definita in [`architecture.md`](./wiki/architecture.md).
 
 > [!NOTE]
-> **Stato del progetto: Fasi 4 (`SIM_ROB`) e 5 (`Middle layer`) completate e verificate in Gazebo Sim 10**
+> **Stato del progetto: Fasi 4 (`SIM_ROB`), 5 (`Middle layer`) e 6 — Passo 4 (`Brain` + Labirinto 9×9) completate e verificate in Gazebo Sim 10**
 >
-> - **Completato e stabile**: ambiente Python 3.14, simulatore Gazebo Sim 10 (DART 500 Hz), messaggi ROS 2 custom, **Passo 1** (postura eretta PD a 500 Hz con `.venv/bin/python sim_rob.py --no-rl`), **Passo 2** (camminata RL `k1_walk.onnx` @ 50 Hz con `.venv/bin/python sim_rob.py --vx 0.4`) e **Passo 3** (Middle layer [`perceptor.py`](./perceptor.py) con deproiezione 3D depth camera, frenata anticollisione e watchdog).
-> - **Da convertire a ROS 2**: livello decisionale [`brain.py`](./brain.py) (**Passo 4**).
+> - **Completato e stabile**: ambiente Python 3.14, simulatore Gazebo Sim 10 (DART 500 Hz) con viewer duale PyQt6 ([`k1_camera_viewer.py`](./src/booster_k1_sim/scripts/k1_camera_viewer.py)) e labirinto 9×9 ([`k1_labyrinth.sdf`](./src/booster_k1_sim/worlds/k1_labyrinth.sdf)), **Passo 1** (postura eretta PD a 500 Hz con `.venv/bin/python sim_rob.py --no-rl`), **Passo 2** (camminata RL `k1_walk.onnx` @ 50 Hz con `.venv/bin/python sim_rob.py --vx 0.4`), **Passo 3** (Middle layer [`perceptor.py`](./perceptor.py) con deproiezione 3D depth camera, `gaze_distance`, `front_dead_end`, target HSV, frenata anticollisione e watchdog) e **Passo 4** (Controller ROS 2 [`brain.py`](./brain.py) + [`risolutore_labirinto.py`](./risolutore_labirinto.py) con Trémaux, scansione attiva testa e lookahead 2D).
+> - **Estensioni opzionali future**: Dashboard Web FastAPI/WebSocket (`UserInterface`) e topic `/robot/goal`.
 > Vedi [`PROGRES.md`](./wiki/PROGRES.md) per l'avanzamento dettagliato e leggi [`LEGGERE.md`](./wiki/LEGGERE.md) prima di lavorare sul repository.
 
 ## Avvio Rapido (dopo `git clone`)
@@ -26,7 +26,7 @@ source install/setup.bash
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 ```
 
-## Avvio Simulazione + Controllore (Passi 1–3)
+## Avvio Simulazione + Controllore (Passi 1–4)
 
 1. **Terminale 1 — Controllore `sim_rob.py` (avviare prima per sostenere il robot allo spawn):**
 
@@ -34,18 +34,28 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
    # Postura eretta stabile (Passo 1 — solo PD a 500 Hz)
    .venv/bin/python sim_rob.py --no-rl
 
-   # Camminata RL con k1_walk.onnx (Passo 2) oppure in ascolto di Perceptor (Passo 3)
+   # Camminata RL con k1_walk.onnx (Passo 2) oppure in ascolto di Perceptor (Passi 3–4)
    .venv/bin/python sim_rob.py --vx 0.4
    .venv/bin/python sim_rob.py
    ```
 
-2. **Terminale 2 — Middle layer `perceptor.py` (opzionale per testare percezione 3D e anticollisione senza `brain.py`):**
+2. **Terminale 2 — Middle layer `perceptor.py` (senza o con `brain.py`):**
 
    ```bash
+   # Test diretto senza brain.py (Passo 3)
    .venv/bin/python perceptor.py --vx 0.4
+
+   # In coppia con brain.py (Passo 4)
+   .venv/bin/python perceptor.py
    ```
 
-3. **Terminale 3 — Simulatore Gazebo Sim 10 (apre anche le 2 finestre live RGB e Depth):**
+3. **Terminale 3 — Controller `brain.py` (Passo 4 — navigazione autonoma con `risolutore_labirinto.py`):**
+
+   ```bash
+   .venv/bin/python brain.py
+   ```
+
+4. **Terminale 4 — Simulatore Gazebo Sim 10 (apre anche le 2 finestre live RGB e Depth):**
 
    ```bash
    ros2 launch booster_k1_sim bringup.launch.py
@@ -57,7 +67,7 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
    ros2 launch booster_k1_sim bringup.launch.py camera_view:=false
    ```
 
-4. **Suite di test (include unit test, ROS 2 e viewer camera):**
+5. **Suite di test (include unit test, ROS 2, `brain.py`, risolutore labirinto e viewer camera):**
 
    ```bash
    .venv/bin/pytest -v
@@ -85,7 +95,7 @@ Per eseguire il progetto senza installare **Ubuntu 26.04 + ROS 2 Lyrical + Gazeb
 ./scripts/docker_run.sh demo --headless       # Senza finestra GUI (server/SSH/VM)
 ./scripts/docker_run.sh demo --full           # Include anche brain.py (Fase 6)
 
-# 3. Suite completa di controllo (validazione URDF/SDF + tutti i 24 test ROS 2 + ruff)
+# 3. Suite completa di controllo (validazione URDF/SDF + tutti i 42 test ROS 2 + ruff)
 ./scripts/docker_run.sh test
 ```
 

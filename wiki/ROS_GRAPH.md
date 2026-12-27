@@ -16,12 +16,12 @@
 
 | Categoria | Significato | Esempi nel Grafo |
 | :---: | :--- | :--- |
-| ✅ | **Nodo / flusso attivo e verificato** | `/robot/sim_rob_node`, `/robot/perceptor_node`, infrastruttura `bringup.launch.py` |
-| ⏳ | **Nodo / flusso pianificato (in sviluppo)** | `/robot/brain_node` (*Passo 4*), `/robot/ui_node` (*Fase 6*) |
+| ✅ | **Nodo / flusso attivo e verificato** | `/robot/sim_rob_node`, `/robot/perceptor_node`, `/robot/brain_node`, `/k1_camera_viewer`, infrastruttura `bringup.launch.py` |
+| ⏳ | **Nodo / flusso pianificato (opzionale)** | `/robot/ui_node` (*Fase 6 — Dashboard Web*), `/robot/goal` |
 | 🟠 | **Simulatore Gazebo Sim 10 (`gz.transport`)** | Solver `DART 500 Hz`, `trunk_imu`, `rgbd_camera`, `OdometryPublisher` |
 | 🟣 | **Infrastruttura ROS 2 C++ / `gz_ros2_control`** | `/robot_state_publisher`, `/ros_gz_bridge`, `/ros_gz_image`, `/controller_manager` |
 | 🟡 | **Topic ROS 2 (canali DDS pub/sub)** | `/robot/commands`, `/robot/percepts`, `/robot/actuation_middle`, `/robot/sensors`, `/joint_states` |
-| ⚪ | **Modulo Python in-process (non nodo DDS)** | `RobotAgent` (`robot_agent.py`: ONNX `k1_walk.onnx` @ 50 Hz + CLIK + PD Numba @ 500 Hz) |
+| ⚪ | **Modulo Python in-process (non nodo DDS)** | `RobotAgent` (`robot_agent.py`: ONNX @ 50 Hz + CLIK + PD Numba @ 500 Hz), `RisolutoreLabirinto` (`risolutore_labirinto.py`: Trémaux + head scan + lookahead 2D) |
 
 ---
 
@@ -35,9 +35,10 @@ Nel diagramma seguente **sia i nodi ROS 2 sia i topic ROS 2 sono rappresentati c
 ```mermaid
 flowchart TB
     %% ==================== LIVELLO CONTROLLER ====================
-    subgraph ctrl_ns["Livello Controller — Namespace /robot (Passo 4 / Fase 6)"]
-        n_ui["/robot/ui_node (FastAPI + WebSocket :8080 - Fase 6)"]
+    subgraph ctrl_ns["Livello Controller — Namespace /robot (Passo 4 attivo / UI opzionale)"]
+        n_ui["/robot/ui_node (FastAPI + WebSocket :8080 - Fase 6 opz.)"]
         n_brain["/robot/brain_node (brain.py - sense/plan/act @ 20 Hz - Passo 4)"]
+        m_maze["RisolutoreLabirinto in-process (risolutore_labirinto.py: Trémaux + head scan + lookahead 2D)"]
     end
 
     t_goal(["/robot/goal (Goal - QoS 10 - on-event)"])
@@ -93,6 +94,8 @@ flowchart TB
     end
 
     %% ==================== CONNESSIONI IN-PROCESS & HARDWARE ====================
+    n_brain -.->|"calcola_passo(...)"| m_maze
+    m_maze -.->|"AzioneLabirinto"| n_brain
     n_simrob -.->|"update_joints / update_imu / set_command"| m_agent
     m_agent -.->|"step() -> 22 coppie Nm + is_fallen()"| n_simrob
     n_cm -.->|"gestisce @ 500 Hz"| n_jsb
@@ -147,7 +150,7 @@ flowchart TB
     t_imu -->|"sottoscrive (QoS 1)"| n_simrob
     t_odom -->|"sottoscrive (QoS 10)"| n_simrob
     t_depth -->|"sottoscrive (QoS 1 - timeout 1.0 s)"| n_perc
-    t_rgb -->|"sottoscrive passivo (QoS 1)"| n_perc
+    t_rgb -->|"sottoscrive HSV target (QoS 1)"| n_perc
     t_rgb -->|"finestra RGB live (QoS 1)"| n_cam_viewer
     t_depth -->|"finestra Depth TURBO (QoS 1)"| n_cam_viewer
 
@@ -159,12 +162,12 @@ flowchart TB
     classDef topicNode fill:#fefce8,stroke:#b7791f,color:#5f370e
     classDef helperMod fill:#f8fafc,stroke:#64748b,color:#1e293b,stroke-dasharray: 4 3
 
-    class n_perc,n_simrob activeNode
-    class n_ui,n_brain futureNode
+    class n_brain,n_perc,n_simrob activeNode
+    class n_ui futureNode
     class n_rsp,n_bridge,n_img_bridge,n_cam_viewer,n_cm,n_jsb,n_jec cppNode
     class gz_dart,gz_imu,gz_odom,gz_cam gzNode
     class t_goal,t_cmd,t_perc,t_act_mid,t_sens,t_effort,t_js,t_djs,t_imu,t_odom,t_depth,t_rgb,t_cinfo,t_tf,t_tf_static topicNode
-    class m_agent helperMod
+    class m_agent,m_maze helperMod
 ```
 
 ---
@@ -192,8 +195,8 @@ flowchart LR
     classDef cppNode fill:#f3e8ff,stroke:#6b46c1,color:#322659
     classDef tfNode fill:#fefce8,stroke:#b7791f,color:#5f370e
 
-    class PR,SR activeNode
-    class UI,BR futureNode
+    class BR,PR,SR activeNode
+    class UI futureNode
     class CM,BRG,RSP cppNode
     class TF tfNode
 ```
@@ -232,7 +235,7 @@ flowchart TB
     t_clock -->|"use_sim_time=true"| cm
     t_clock -->|"use_sim_time=true"| simrob["/robot/sim_rob_node"]
     t_clock -->|"use_sim_time=true"| perc["/robot/perceptor_node"]
-    t_clock -.->|"use_sim_time=true (Passo 4)"| brain["/robot/brain_node"]
+    t_clock -->|"use_sim_time=true"| brain["/robot/brain_node"]
 
     classDef activeNode fill:#e6f7ed,stroke:#2f855a,color:#1c4532
     classDef futureNode fill:#ebf8ff,stroke:#3182ce,color:#1a365d
@@ -241,8 +244,7 @@ flowchart TB
     classDef gzNode fill:#fff4e5,stroke:#c05621,color:#7b341e
     classDef topicNode fill:#fefce8,stroke:#b7791f,color:#5f370e
 
-    class simrob,perc activeNode
-    class brain futureNode
+    class simrob,perc,brain activeNode
     class rsp,bridge,img_bridge,cm,jsb,jec cppNode
     class spawner_gz,spawner_ctrl oneshotNode
     class gz_world gzNode
@@ -307,7 +309,7 @@ flowchart LR
 ```
 
 > [!TIP]
-> **Deproiezione 3D senza latenze `tf2` in `Perceptor`**: per evitare lookup asincroni su `/tf` durante l'elaborazione a `30 Hz` della depth map, [`_calcolo_distanze_settori`](../perceptor.py#L59-L145) replica analiticamente in NumPy la catena cinematica `rgbd_camera (tilt 0.264592 rad) -> aahead_pitch_link -> aahead_yaw_link -> trunk -> z_world` utilizzando direttamente `head_yaw`, `head_pitch`, `roll`, `pitch` e `com_height` ricevuti da `/robot/sensors`.
+> **Deproiezione 3D senza latenze `tf2` in `Perceptor`**: per evitare lookup asincroni su `/tf` durante l'elaborazione a `30 Hz` della depth map, [`_calcolo_distanze_settori`](../perceptor.py#L60-L146) replica analiticamente in NumPy la catena cinematica `rgbd_camera (tilt 0.264592 rad) -> aahead_pitch_link -> aahead_yaw_link -> trunk -> z_world` utilizzando direttamente `head_yaw`, `head_pitch`, `roll`, `pitch` e `com_height` ricevuti da `/robot/sensors`.
 
 ---
 
@@ -318,9 +320,9 @@ flowchart LR
 | Nodo ROS 2 | Pacchetto / File Sorgente | Ciclo di Vita | `use_sim_time` | Ruolo nel Sistema | Stato |
 | :--- | :--- | :--- | :---: | :--- | :---: |
 | `/robot/sim_rob_node` | [`sim_rob.py`](../sim_rob.py) (`SimRobNode`) | Permanente | `True` *(opz. `--wall-time`)* | Loop coppie PD 500 Hz + ONNX 50 Hz (via `RobotAgent`) e telemetria `RobotSensors` 100 Hz | ✅ Attivo |
-| `/robot/perceptor_node` | [`perceptor.py`](../perceptor.py) (`Perceptor`) | Permanente | `True` *(opz. `--wall-time`)* | Deproiezione depth 3D, stima ostacoli 3 settori, filtro EMA, anticollisione e watchdog | ✅ Attivo |
-| `/robot/brain_node` | [`brain.py`](../brain.py) (`Brain`) | Permanente | `True` *(previsto)* | Logica decisionale `sense -> plan -> act` / `py_trees` a 20 Hz | ⏳ Passo 4 |
-| `/robot/ui_node` | `booster_k1_control` *(previsto)* | Permanente | `True` *(previsto)* | Dashboard web FastAPI + WebSocket `:8080`, invio `Goal` e telemetria | ⏳ Fase 6 |
+| `/robot/perceptor_node` | [`perceptor.py`](../perceptor.py) (`Perceptor`) | Permanente | `True` *(opz. `--wall-time`)* | Deproiezione depth 3D, 3 settori, `gaze_distance`, `front_dead_end`, target HSV, EMA, anticollisione e watchdog | ✅ Attivo |
+| `/robot/brain_node` | [`brain.py`](../brain.py) (`Brain`) + [`risolutore_labirinto.py`](../risolutore_labirinto.py) | Permanente | `True` *(opz. `--wall-time`)* | Logica decisionale `sense -> plan -> act` a 20 Hz (Trémaux, scansione testa, svolte 90°/180°, lookahead 2D, visual homing HSV) | ✅ Attivo |
+| `/robot/ui_node` | `booster_k1_control` *(opzionale)* | Permanente | `True` *(previsto)* | Dashboard web FastAPI + WebSocket `:8080`, invio `Goal` e telemetria | ⏳ Fase 6 opz. |
 | `/robot_state_publisher` | `robot_state_publisher` | Permanente | `True` | Pubblica `/robot_description`, `/tf` (22 giunti) e `/tf_static` (3 frame camera) | ✅ Attivo |
 | `/ros_gz_bridge` | `ros_gz_bridge` (`parameter_bridge`) | Permanente | `True` | Bridge C++ `GZ_TO_ROS` per `/clock`, `/imu/data`, `/robot/odom`, `/rgbd_camera/camera_info` | ✅ Attivo |
 | `/ros_gz_image` | `ros_gz_image` (`image_bridge`) | Permanente | `True` | Bridge C++ immagini `/rgbd_camera/image` e `/rgbd_camera/depth_image` | ✅ Attivo |
@@ -328,7 +330,7 @@ flowchart LR
 | `/controller_manager` | `gz_ros2_control` (in Gazebo) | Permanente | `True` | Gestore hardware `BoosterK1System` (`effort`/`position`/`velocity`) @ 500 Hz | ✅ Attivo |
 | `/joint_state_broadcaster` | `joint_state_broadcaster` | Permanente | `True` | Legge i 22 giunti da `ros2_control` e pubblica `/joint_states` e `/dynamic_joint_states` | ✅ Attivo |
 | `/joint_effort_controller` | `forward_command_controller` | Permanente | `True` | Riceve 22 coppie su `/joint_effort_controller/commands` e le applica in DART | ✅ Attivo |
-| `/spawn_booster_k1` | `ros_gz_sim` (`create`) | One-shot | `False` | Legge `/robot_description` e spawna `booster_k1` in `k1_arena` a `(0, 0, 0.555)` | ✅ Attivo |
+| `/spawn_booster_k1` | `ros_gz_sim` (`create`) | One-shot | `False` | Legge `/robot_description` e spawna `booster_k1` in `k1_arena` o `k1_labyrinth` a `(0, 0, 0.555)` | ✅ Attivo |
 | `/spawner_controllers` | `controller_manager` (`spawner`) | One-shot | `False` | Dopo exit di `/spawn_booster_k1`, carica e attiva i 2 controller su `/controller_manager` | ✅ Attivo |
 
 ### 5.2 Catalogo Topic Applicativi e Sensoriali
@@ -341,13 +343,13 @@ flowchart LR
 | `/imu/data` | `sensor_msgs/msg/Imu` | `/ros_gz_bridge` | `/robot/sim_rob_node` | `1` *(sub SimRob)* | `500 Hz` | ✅ Attivo |
 | `/robot/odom` *(remap `/<ns>/odom`)* | `nav_msgs/msg/Odometry` | `/ros_gz_bridge` | `/robot/sim_rob_node` | `10` | `200 Hz` | ✅ Attivo |
 | `/rgbd_camera/depth_image` | `sensor_msgs/msg/Image` (`32FC1`) | `/ros_gz_image` | `/robot/perceptor_node`, `/k1_camera_viewer` | `1` *(sub Perceptor/Viewer)* | `30 Hz` | ✅ Attivo |
-| `/rgbd_camera/image` | `sensor_msgs/msg/Image` (`rgb8`) | `/ros_gz_image` | `/robot/perceptor_node` *(passivo)*, `/k1_camera_viewer`, `/robot/ui_node` *(Fase 6)* | `1` *(sub Perceptor/Viewer)* | `30 Hz` | ✅ Attivo |
+| `/rgbd_camera/image` | `sensor_msgs/msg/Image` (`rgb8`) | `/ros_gz_image` | `/robot/perceptor_node` *(target HSV)*, `/k1_camera_viewer`, `/robot/ui_node` *(opz.)* | `1` *(sub Perceptor/Viewer)* | `30 Hz` | ✅ Attivo |
 | `/rgbd_camera/camera_info` | `sensor_msgs/msg/CameraInfo` | `/ros_gz_bridge` | *(opzionale / RViz2)* | default | `30 Hz` | ✅ Attivo |
 | `/robot/sensors` | [`RobotSensors.msg`](../src/booster_k1_interfaces/msg/RobotSensors.msg) | `/robot/sim_rob_node` | `/robot/perceptor_node`, `/robot/ui_node` *(Fase 6)* | `10` | `100 Hz` | ✅ Attivo |
 | `/robot/actuation_middle` | [`ActuationMiddle.msg`](../src/booster_k1_interfaces/msg/ActuationMiddle.msg) | `/robot/perceptor_node` | `/robot/sim_rob_node` | `10` | `30 Hz` | ✅ Attivo |
-| `/robot/percepts` | [`Percepts.msg`](../src/booster_k1_interfaces/msg/Percepts.msg) | `/robot/perceptor_node` | `/robot/brain_node`, `/robot/ui_node` *(Fase 6)* | `10` | `30 Hz` | ✅ Pub attivo · ⏳ Sub Passo 4 |
-| `/robot/commands` | [`BrainCommand.msg`](../src/booster_k1_interfaces/msg/BrainCommand.msg) | `/robot/brain_node` | `/robot/perceptor_node` | `10` | `20 Hz` | ✅ Sub attivo · ⏳ Pub Passo 4 |
-| `/robot/goal` | [`Goal.msg`](../src/booster_k1_interfaces/msg/Goal.msg) | `/robot/ui_node` / CLI | `/robot/brain_node` | `10` | On-event | ⏳ Passo 4 / Fase 6 |
+| `/robot/percepts` | [`Percepts.msg`](../src/booster_k1_interfaces/msg/Percepts.msg) | `/robot/perceptor_node` | `/robot/brain_node`, `/robot/ui_node` *(opz.)* | `10` | `30 Hz` | ✅ Attivo |
+| `/robot/commands` | [`BrainCommand.msg`](../src/booster_k1_interfaces/msg/BrainCommand.msg) | `/robot/brain_node` | `/robot/perceptor_node` | `10` | `20 Hz` | ✅ Attivo |
+| `/robot/goal` | [`Goal.msg`](../src/booster_k1_interfaces/msg/Goal.msg) | `/robot/ui_node` / CLI | *(estensione Fase 6 / `py_trees`)* | `10` | On-event | ⏳ Opzionale |
 
 ### 5.3 Catalogo Topic Infrastrutturali, TF2 e di Sistema
 
@@ -382,16 +384,16 @@ flowchart LR
 | `/controller_manager/list_hardware_interfaces` | `controller_manager_msgs/srv/ListHardwareInterfaces` | `/controller_manager` | `ros2 control list_hardware_interfaces` | Verifica interfacce `effort` (command) e `position`/`velocity`/`effort` (state) |
 | `/<nodo>/get_parameters`, `set_parameters`, `list_parameters` | `rcl_interfaces/srv/*` | Ogni nodo ROS 2 | `ros2 param`, `bringup.launch.py` | Lettura/scrittura parametri (`use_sim_time`, ecc.) |
 
-### 5.6 Nota sullo Stato Legacy di `brain.py` (MQTT $\to$ ROS 2 Passo 4)
+### 5.6 Migrazione Completata di `brain.py` (Legacy MQTT $\to$ ROS 2 Passo 4 + `risolutore_labirinto.py`)
 
-Il file [`brain.py`](../brain.py) presente nella root contiene ancora il prototipo legacy basato su `paho.mqtt` (non ancora convertito a `rclpy` per il Passo 4). La tabella seguente mappa i canali MQTT attuali verso i topic ROS 2 mostrati nel grafo:
+Il file [`brain.py`](../brain.py) è stato convertito dal prototipo legacy `paho.mqtt` a nodo ROS 2 (`rclpy`), delegando la logica di navigazione e risoluzione del labirinto alla libreria pura Python [`risolutore_labirinto.py`](../risolutore_labirinto.py):
 
-| Aspetto | Prototipo Attuale in `brain.py` (Legacy MQTT) | Target ROS 2 nel Grafo (Passo 4) |
+| Aspetto | Prototipo Legacy (MQTT) | Implementazione Attuale ROS 2 (Passo 4) |
 | :--- | :--- | :--- |
-| **Middleware & Indirizzo** | `paho.mqtt.client` su `localhost:1883` | `rclpy.node.Node` (`brain_node`, `namespace="robot"`) |
-| **Ingresso Percezioni** | Topic MQTT `"robot_body/percepts"` (stringa CSV) | Topic ROS 2 `/robot/percepts` (`Percepts.msg`) |
-| **Uscita Comandi** | Topic MQTT `"robot_body/commands"` (`"stop"`, `"forward"`, `"right"`, `"left"`) | Topic ROS 2 `/robot/commands` (`BrainCommand.msg`) |
-| **Ingresso Obiettivi** | *(non presente)* | Topic ROS 2 `/robot/goal` (`Goal.msg`) |
+| **Middleware & Indirizzo** | `paho.mqtt.client` su `localhost:1883` | `rclpy.node.Node` (`brain_node`, `namespace="robot"`, `use_sim_time`) |
+| **Ingresso Percezioni** | Topic MQTT `"robot_body/percepts"` (stringa CSV) | Topic ROS 2 `/robot/percepts` (`Percepts.msg` con `head_yaw`, `gaze_distance`, `front_dead_end`, target HSV) |
+| **Uscita Comandi** | Topic MQTT `"robot_body/commands"` (`"stop"`, `"forward"`, `"right"`, `"left"`) | Topic ROS 2 `/robot/commands` (`BrainCommand.msg` con `(cmd_vx, cmd_vy, cmd_wz, head_yaw, head_pitch)`) |
+| **Logica Decisionale** | Confronto semplice sin/des in `brain.py` | Modulo isolato [`risolutore_labirinto.py`](../risolutore_labirinto.py) (Trémaux, scansione testa, svolte 90°/180°, lookahead 2D e visual homing RGB) |
 | **Frequenza Ciclo** | `sleep(0.5)` (`2 Hz`) | Timer ROS 2 a `20 Hz` (`sense -> plan -> act`) |
 
 ---
@@ -417,6 +419,7 @@ rqt_graph
 ros2 node list
 ros2 node info /robot/sim_rob_node
 ros2 node info /robot/perceptor_node
+ros2 node info /robot/brain_node
 
 # 3. Lista completa dei topic con tipo, QoS e frequenza reale (Hz)
 ros2 topic list -t

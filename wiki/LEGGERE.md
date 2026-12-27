@@ -147,7 +147,7 @@ Se sul tuo PC hai un altro OS (es. Ubuntu 22.04/24.04, un'altra distribuzione Li
      ./scripts/docker_run.sh shell
      ```
 
-  5. **Controllare linting e tutti i 24 test ROS 2 prima di aprire una Pull Request**:
+  5. **Controllare linting e tutti i 42 test (inclusi ROS 2 e viewer camera) prima di aprire una Pull Request**:
 
      ```bash
      ./scripts/docker_run.sh test
@@ -225,7 +225,7 @@ Tutte le fasi dettagliate sono in [`PLAN.md`](./PLAN.md) e tracciate in [`PROGRE
 - ~~**Fase 3**: Pacchetto `booster_k1_sim` (mondo `k1_arena.sdf`, bridge C++, FastDDS SHM, `bringup.launch.py`)~~ *(Completata — spiegata nei minimi dettagli nella Sezione 6 qui sotto)*.
 - ~~**Fase 4**: Layer `SIM_ROB` ([`robot_agent.py`](../robot_agent.py) + [`sim_rob.py`](../sim_rob.py))~~ *(Completata — **Passo 1** postura eretta PD e **Passo 2** camminata RL `k1_walk.onnx` verificati in Gazebo Sim 10, spiegati nella Sezione 7)*.
 - ~~**Fase 5**: `Middle layer` ([`perceptor.py`](../perceptor.py))~~ *(Completata — **Passo 3** percezione depth 3D, sicurezza anticollisione, watchdog e CLI verificati in Gazebo Sim 10, spiegati nella Sezione 8)*.
-- **Fase 6**: `Controller` ([`brain.py`](../brain.py) con logica `sense -> plan -> act` / `py_trees`, eventuale Dashboard Web FastAPI/WebSocket `UserInterface`).
+- ~~**Fase 6**: `Controller` (`brain.py` con logica `sense -> plan -> act` + `risolutore_labirinto.py`, mappa `k1_labyrinth.sdf` e viewer PyQt6)~~ *(Passo 4 completato e verificato in Gazebo Sim 10 — spiegato nella Sezione 9; eventuale Dashboard Web FastAPI/WebSocket `UserInterface` opzionale)*.
 - **Fase 7**: Build completo `colcon`, test `pytest` e verifica end-to-end in Gazebo Sim 10.
 
 ---
@@ -259,7 +259,7 @@ Nella **Fase 2** abbiamo costruito tutte le fondamenta ROS 2 su cui poggeranno i
      - Rappresenta l'**intento comportamentale grezzo** prodotto dal Behavior Tree (`py_trees` a 20 Hz): contiene `active_behavior`, `controller_backend`, `emergency_stop`, `enable_obstacle_slowdown`, `cmd_vx/cmd_vy/cmd_wz`, testa, `com_height_offset` e target braccia/IK.
      - *Perché è separato da `ActuationMiddle`*: il `Brain` decide *cosa fare* (es. "avanza a 0.5 m/s verso il target"), ma non dovrebbe inviare scalini bruschi direttamente ai motori né occuparsi dei filtri di sicurezza reattiva.
   3. [`Percepts.msg`](../src/booster_k1_interfaces/msg/Percepts.msg) (`Perceptor -> Brain`, topic relativo `"percepts"`, default `/robot/percepts`):
-     - Riassume ciò che serve al Behavior Tree per decidere senza fargli elaborare immagini RGB-D o matrici cinematiche: posa planare stimata `(pose_x, pose_y, pose_yaw)`, assetto `(roll, pitch, yaw)`, altezza del Centro di Massa (`com_height`), flag anti-caduta `is_fallen`, stato del target visivo in coordinate corpo (`target_detected`, `target_pos_body`, `target_bearing_yaw`, `target_distance`) e distanze minime dagli ostacoli nei 3 settori orizzontali della depth map (`obstacle_dist_left`, `obstacle_dist_center`, `obstacle_dist_right`).
+     - Riassume ciò che serve al `Brain` per decidere senza fargli elaborare immagini RGB-D o matrici cinematiche: posa planare stimata `(pose_x, pose_y, pose_yaw)`, assetto `(roll, pitch, yaw)`, altezza del Centro di Massa (`com_height`), flag anti-caduta `is_fallen`, stato del target visivo in coordinate corpo (`target_detected`, `target_pos_body`, `target_bearing_yaw`, `target_distance`), distanze minime dagli ostacoli nei 3 settori orizzontali (`obstacle_dist_left`, `obstacle_dist_center`, `obstacle_dist_right`), angolo testa attuale e profondità libera lungo lo sguardo (`head_yaw`, `gaze_distance`) e flag geometrico di vicolo cieco frontale (`front_dead_end`).
   4. [`ActuationMiddle.msg`](../src/booster_k1_interfaces/msg/ActuationMiddle.msg) (`Perceptor -> RobotBody`, topic relativo `"actuation_middle"`, default `/robot/actuation_middle`):
      - Contiene i comandi a 50 Hz **già profilati e messi in sicurezza** dal `Perceptor`: velocità `(vx, vy, wz)` filtrate con slew-rate limiting (rampe dolci di accelerazione, fondamentali per non far perdere l'equilibrio alla policy RL) e ridotte in presenza di ostacoli vicini, oltre a testa, `com_height_offset`, braccia/IK ed `emergency_stop`.
   5. [`RobotSensors.msg`](../src/booster_k1_interfaces/msg/RobotSensors.msg) (`RobotBody -> Perceptor`, topic relativo `"sensors"`, default `/robot/sensors`):
@@ -332,14 +332,14 @@ Nella **Fase 3** abbiamo collegato il modello Xacro della Fase 2 a **Gazebo Sim 
    - **Fisica DART a 500 Hz** (`<max_step_size>0.002</max_step_size>`, `real_time_update_rate=500`) abbinata al `controller_manager` a 500 Hz.
    - **Ottimizzazione per Intel UHD 620**: ombre disattivate (`<shadows>false</shadows>`, `<cast_shadows>false</cast_shadows>`) e sole primitive geometriche.
    - **6 System Plugin di Gazebo Sim 10**: `Physics`, `UserCommands`, `SceneBroadcaster`, `Imu` (per `/imu/data`), `Sensors` con `ogre2` (per `rgbd_camera`) e `Contact`.
-   - **Scena di test**: `ground_plane` 30×30 m (`mu=mu2=1.0`, `kp=1e6`, `kd=100`), sfera target rossa `red_target_ball` (`pose="2.0 0.35 0.45"`, `r=0.15 m`) per la segmentazione HSV, tre ostacoli di colori freddi (`obstacle_pillar_left`, `obstacle_box_right`, `obstacle_box_center_far`) e quattro cordoli perimetrali a `±6.0 m`.
+   - **Scena di test**: `ground_plane` 30×30 m (`mu=mu2=1.0`, `kp=1e6`, `kd=100`), sfera target rossa `red_target_ball` (`pose="2.0 0.35 0.45"`, `r=0.15 m`) per la segmentazione HSV, tre ostacoli di colori freddi (`obstacle_pillar_left`, `obstacle_box_right`, `obstacle_box_center_far`) e quattro cordoli perimetrali a `±6.0 m`. Per il test di navigazione autonoma è inoltre disponibile il labirinto braided 9×9 [`worlds/k1_labyrinth.sdf`](../src/booster_k1_sim/worlds/k1_labyrinth.sdf).
 2. [`config/ros_gz_bridge.yaml`](../src/booster_k1_sim/config/ros_gz_bridge.yaml) & `ros_gz_image`:
    - `parameter_bridge` gestisce `/clock`, `/imu/data`, `/rgbd_camera/camera_info` e `/robot/odom` (`nav_msgs/msg/Odometry` dal plugin `OdometryPublisher`).
    - I due flussi pesanti `/rgbd_camera/image` e `/rgbd_camera/depth_image` vengono gestiti separatamente dal nodo C++ `ros_gz_image/image_bridge`, evitando duplicazioni e riducendo l'overhead di trasporto.
 3. [`config/fastdds_shm.xml`](../src/booster_k1_sim/config/fastdds_shm.xml):
    - Profilo XML per **FastDDS 3.6** che attiva il trasporto **Shared Memory (`SHM`, 16 MB)** più fallback `UDPv4` su `127.0.0.1`, caricato via `FASTDDS_DEFAULT_PROFILES_FILE`.
-4. [`launch/bringup.launch.py`](../src/booster_k1_sim/launch/bringup.launch.py):
-   - Argomenti supportati: `headless:=true|false`, `controller:=rl_onnx|pinocchio_pd`, `web_port:=8080`, `use_sim_time:=true|false`, `use_fastdds_shm:=true|false`, `spawn_z:=0.555`, `world:=...`.
+4. [`launch/bringup.launch.py`](../src/booster_k1_sim/launch/bringup.launch.py) e [`scripts/k1_camera_viewer.py`](../src/booster_k1_sim/scripts/k1_camera_viewer.py):
+   - Argomenti supportati: `headless:=true|false`, `camera_view:=true|false` (apre 2 finestre PyQt6 separate per stream RGB e Depth `COLORMAP_TURBO`), `controller:=rl_onnx|pinocchio_pd`, `web_port:=8080`, `use_sim_time:=true|false`, `use_fastdds_shm:=true|false`, `spawn_x`, `spawn_y`, `spawn_yaw`, `spawn_z:=0.555`, `world:=...` (supporta alias `arena`, `k1_labyrinth`, `labirinto`, `labyrinth`, `maze` o path SDF).
    - Imposta `GZ_SIM_RESOURCE_PATH`, `GZ_SIM_SYSTEM_PLUGIN_PATH`, `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, espande lo Xacro (passando anche `cm_params_files_yaml` generato da [`cm_params_files.yaml.in`](../src/booster_k1_description/cm_params_files.yaml.in)), avvia Gazebo + `robot_state_publisher` + bridge + `ros_gz_sim/create`, e carica `joint_state_broadcaster` e `joint_effort_controller` con `--param-file` verso [`ros2_controllers.yaml`](../src/booster_k1_description/config/ros2_controllers.yaml).
 
 ### 6.2 Come compilare e avviare il simulatore (Fase 3)
@@ -375,7 +375,7 @@ Per procedere in modo graduale e leggibile, tutta la documentazione di progetto 
 
 ### 7.2 Test aggiunti, taratura Sim2Sim DART e come lanciare controllore + Gazebo
 
-- **Suite test**: [`tests/test_robot_agent.py`](../tests/test_robot_agent.py) (unit test su PD, sicurezza, inferenza ONNX, *Heading Hold* in accelerazione/frenata, scheduling su `sim_time`, switching backend e braccia/IK), [`tests/test_sim_rob.py`](../tests/test_sim_rob.py) (test ROS 2 su riordino giunti >22, `emergency_stop`, `RobotSensors`, forwarding e watchdog), [`tests/test_perceptor.py`](../tests/test_perceptor.py) (test depth 3D, `16UC1`, freno istantaneo e watchdog) e [`tests/test_codebase_integrity.py`](../tests/test_codebase_integrity.py): **`24 passed`** con ROS 2 attivo (**`18 passed, 2 skipped`** senza ROS 2).
+- **Suite test**: [`tests/test_robot_agent.py`](../tests/test_robot_agent.py), [`tests/test_sim_rob.py`](../tests/test_sim_rob.py), [`tests/test_perceptor.py`](../tests/test_perceptor.py), [`tests/test_brain.py`](../tests/test_brain.py), [`tests/test_risolutore_labirinto.py`](../tests/test_risolutore_labirinto.py), [`tests/test_camera_viewer.py`](../tests/test_camera_viewer.py) e [`tests/test_codebase_integrity.py`](../tests/test_codebase_integrity.py): **`42 passed`** con ROS 2 attivo (`QT_QPA_PLATFORM=offscreen`) e **`27 passed, 5 skipped`** senza ROS 2 (modalità CI).
 
 > [!NOTE]
 > **Passo 2 completato e verificato in Gazebo Sim 10**:
@@ -414,4 +414,26 @@ Nella **Fase 5** è stato implementato il livello intermedio [`perceptor.py`](..
 
   # Terminale 3: simulatore Gazebo Sim 10
   ros2 launch booster_k1_sim bringup.launch.py
+  ```
+
+---
+
+## 9. Spiegazione Dettagliata della Fase 6 — Passo 4 (`brain.py`, `risolutore_labirinto.py`, Viewer & Labirinto 9×9)
+
+Nel **Passo 4** è stata completata la migrazione del livello decisionale [`brain.py`](../brain.py) da MQTT a ROS 2 (`20 Hz`, `use_sim_time`, CLI `--strategy`/`--vx`/`--wz`/`--seed`/`--wall-time`), isolando l'algoritmo di navigazione nel modulo puro Python [`risolutore_labirinto.py`](../risolutore_labirinto.py):
+
+- **Scansione attiva testa & svolte cardinali**: usa `head_yaw` e `gaze_distance` (`_calcolo_profondita_sguardo` in `perceptor.py`) per verificare se un corridoio a 90° è realmente aperto (`head_yaw = ±0.92 rad`) ed esegue rotazioni precise di 90°/180° su `pose_yaw`.
+- **Memoria topologica di Trémaux & visual homing RGB**: registra i passaggi bidirezionali sugli archi `(cella, direzione)` per evitare vicoli ciechi e loop, e passa a `track_target` / `arrived` quando `_rileva_target_rosso_hsv` aggancia la sfera rossa target.
+- **Lookahead 2D su vicoli ciechi e curve a L**: `_rileva_vicolo_cieco_frontale` pubblica `front_dead_end` su `/robot/percepts` (disattivato se il target rosso è visibile) per potare preventivamente i rami chiusi dritti (**Taglio 1**, `_dead_end_streak >= 2`), mentre la preview laterale tra `1.02` e `1.85 m` consente svolte rapide nelle curve a L evidenti senza sostare per la scansione testa (**Taglio 2**).
+- **Avvio rapido completo sul labirinto 9×9**:
+
+  ```bash
+  # Con Docker (un solo comando):
+  ./scripts/docker_run.sh demo --labyrinth --full
+
+  # Oppure in nativo (4 terminali con ambiente ROS 2 + .venv + install/setup.bash caricato):
+  .venv/bin/python sim_rob.py
+  .venv/bin/python perceptor.py
+  .venv/bin/python brain.py
+  ros2 launch booster_k1_sim bringup.launch.py world:=k1_labyrinth
   ```

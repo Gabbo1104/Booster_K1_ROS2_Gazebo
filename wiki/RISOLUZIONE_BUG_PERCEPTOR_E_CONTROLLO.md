@@ -13,7 +13,7 @@ Per i bug delle Fasi 0–3 dell'infrastruttura Gazebo/URDF/CI, vedi [`RISOLUZION
 | [#1](#bug-1--critica) | `CRITICA` | [`perceptor.py`](../perceptor.py) (`_calcolo_distanze_settori` 3D vs fascia fissa `50:115`) | Risolto |
 | [#2](#bug-2--critica) | `CRITICA` | [`perceptor.py`](../perceptor.py) + [`sim_rob.py`](../sim_rob.py) (watchdog assente e `SIGINT`/`RCLError`) | Risolto |
 | [#3](#bug-3--critica) | `CRITICA` | [`perceptor.py`](../perceptor.py) + [`robot_agent.py`](../robot_agent.py) (freno anticollisione, corridoio spalle, `vy`, `head_yaw`) | Risolto |
-| [#4](#bug-4--alta-in-sospeso) | `ALTA` | [`brain.py`](../brain.py) (scheletro MQTT non ancora convertito a ROS 2) | Lasciato intatto per partner |
+| [#4](#bug-4--alta-in-sospeso) | `ALTA` | [`brain.py`](../brain.py) (scheletro MQTT non ancora convertito a ROS 2) | Risolto nel Passo 4 *(2026-12-27)* |
 | [#5](#bug-5--alta) | `ALTA` | [`sim_rob.py`](../sim_rob.py) + [`perceptor.py`](../perceptor.py) (disallineamento `wall_time` vs `use_sim_time` e settling) | Risolto |
 | [#6](#bug-6--alta) | `ALTA` | [`sim_rob.py`](../sim_rob.py) + [`robot_agent.py`](../robot_agent.py) + [`perceptor.py`](../perceptor.py) (`controller_backend`, `com_height_offset`, braccia, IK) | Risolto |
 | [#7](#bug-7--alta) | `ALTA` | [`perceptor.py`](../perceptor.py) (timeout depth camera bloccata/assente e formato `16UC1`) | Risolto |
@@ -126,58 +126,64 @@ def _calcolo_distanze_settori(
 **Prima (`perceptor.py` & `sim_rob.py`):**
 
 ```python
-    rclpy.init()
-    node = Perceptor(namespace=args.namespace, rate_hz=args.rate, alpha=args.alpha)
-    try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        if rclpy.ok():
-            node.send_stop()
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+rclpy.init()
+node = Perceptor(namespace=args.namespace, rate_hz=args.rate, alpha=args.alpha)
+try:
+    rclpy.spin(node)
+except KeyboardInterrupt:
+    pass
+finally:
+    if rclpy.ok():
+        node.send_stop()
+    node.destroy_node()
+    if rclpy.ok():
+        rclpy.shutdown()
 ```
 
 **Dopo (`perceptor.py` — analogo in `sim_rob.py`):**
 
 ```python
-    stop_requested = False
+stop_requested = False
 
-    def _on_signal(_signum: int, _frame: object) -> None:
-        nonlocal stop_requested
-        stop_requested = True
 
-    signal.signal(signal.SIGINT, _on_signal)
-    signal.signal(signal.SIGTERM, _on_signal)
+def _on_signal(_signum: int, _frame: object) -> None:
+    nonlocal stop_requested
+    stop_requested = True
 
-    rclpy.init(signal_handler_options=rclpy.SignalHandlerOptions.NO)
-    node = Perceptor(..., use_sim_time=not args.wall_time, cmd_timeout_s=args.cmd_timeout, ...)
-    try:
-        while rclpy.ok() and not stop_requested:
-            rclpy.spin_once(node, timeout_sec=0.1)
-    finally:
-        if rclpy.ok():
-            node.send_stop()
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+
+signal.signal(signal.SIGINT, _on_signal)
+signal.signal(signal.SIGTERM, _on_signal)
+
+rclpy.init(signal_handler_options=rclpy.SignalHandlerOptions.NO)
+node = Perceptor(
+    use_sim_time=not args.wall_time,
+    cmd_timeout_s=args.cmd_timeout,
+    # ...
+)
+try:
+    while rclpy.ok() and not stop_requested:
+        rclpy.spin_once(node, timeout_sec=0.1)
+finally:
+    if rclpy.ok():
+        node.send_stop()
+    node.destroy_node()
+    if rclpy.ok():
+        rclpy.shutdown()
 ```
 
 ```python
 # Watchdog in Perceptor.actuation() e in SimRobNode._on_joint_states()
-        brain_timed_out = (
-            self._received_brain_cmd
-            and self._cmd_timeout_s > 0.0
-            and self._last_cmd_time is not None
-            and (now_s - self._last_cmd_time) > self._cmd_timeout_s
-        )
-        ...
-        if cmd.emergency_stop or self._is_fallen or brain_timed_out:
-            self._vx_filt = 0.0
-            self._vy_filt = 0.0
-            self._wz_filt = 0.0
+brain_timed_out = (
+    self._received_brain_cmd
+    and self._cmd_timeout_s > 0.0
+    and self._last_cmd_time is not None
+    and (now_s - self._last_cmd_time) > self._cmd_timeout_s
+)
+# ...
+if cmd.emergency_stop or self._is_fallen or brain_timed_out:
+    self._vx_filt = 0.0
+    self._vy_filt = 0.0
+    self._wz_filt = 0.0
 ```
 
 ---
@@ -200,13 +206,13 @@ def _calcolo_distanze_settori(
 **Prima (`perceptor.py`):**
 
 ```python
-            if cmd.enable_obstacle_slowdown and vx_des > 0.0:
-                vx_des *= _calcolo_scala_ostacolo(self._dist_center)
+if cmd.enable_obstacle_slowdown and vx_des > 0.0:
+    vx_des *= _calcolo_scala_ostacolo(self._dist_center)
 
-            a = self._alpha
-            self._vx_filt = a * vx_des + (1.0 - a) * self._vx_filt
-            self._vy_filt = a * vy_des + (1.0 - a) * self._vy_filt
-            self._wz_filt = a * wz_des + (1.0 - a) * self._wz_filt
+a = self._alpha
+self._vx_filt = a * vx_des + (1.0 - a) * self._vx_filt
+self._vy_filt = a * vy_des + (1.0 - a) * self._vy_filt
+self._wz_filt = a * wz_des + (1.0 - a) * self._wz_filt
 ```
 
 **Dopo (`perceptor.py`):**
@@ -237,10 +243,13 @@ if cmd.enable_obstacle_slowdown:
 
 ## Bug #4 — ALTA *(In sospeso)*
 
+> [!NOTE]
+> **Aggiornamento successivo (2026-12-27)**: la conversione ROS 2 di [`brain.py`](../brain.py) (`brain_node`, `20 Hz`, `use_sim_time`) è stata completata nel Passo 4 insieme alla libreria pura Python [`risolutore_labirinto.py`](../risolutore_labirinto.py) (Trémaux, scansione attiva testa, svolte cardinali 90°/180°, visual homing HSV e lookahead 2D `front_dead_end`).
+
 ### `brain.py` ancora basato su MQTT (`paho-mqtt` + stringhe CSV)
 
 - **File coinvolto**: [`brain.py`](../brain.py).
-- **Stato**: **Lasciato intenzionalmente intatto** su richiesta esplicita dell'utente per completare la conversione ROS 2 insieme al partner nella Fase 6. Verrà aggiornato per sottoscriversi a `/robot/percepts` (`Percepts.msg`) e pubblicare su `/robot/commands` (`BrainCommand.msg`).
+- **Stato storico (2026-12-13)**: **Lasciato intenzionalmente intatto** su richiesta esplicita dell'utente per completare la conversione ROS 2 insieme al partner nella Fase 6. È stato poi convertito per sottoscriversi a `/robot/percepts` (`Percepts.msg`) e pubblicare su `/robot/commands` (`BrainCommand.msg`).
 
 ---
 
@@ -255,22 +264,22 @@ if cmd.enable_obstacle_slowdown:
 **Prima (`sim_rob.py`):**
 
 ```python
-    def _on_actuation_middle(self, msg: ActuationMiddle) -> None:
-        self._received_middle_cmd = True
-        self._agent.set_command(vx=msg.vx, vy=msg.vy, wz=msg.wz, ...)
+def _on_actuation_middle(self, msg: ActuationMiddle) -> None:
+    self._received_middle_cmd = True
+    self._agent.set_command(vx=msg.vx, vy=msg.vy, wz=msg.wz)  # ...
 ```
 
 **Dopo (`sim_rob.py`):**
 
 ```python
-    def _on_actuation_middle(self, msg: ActuationMiddle) -> None:
-        self._received_middle_cmd = True
-        self._last_middle_cmd_time = self._now_sec()
-        self._middle_timed_out = False
-        self._pending_middle_msg = msg
+def _on_actuation_middle(self, msg: ActuationMiddle) -> None:
+    self._received_middle_cmd = True
+    self._last_middle_cmd_time = self._now_sec()
+    self._middle_timed_out = False
+    self._pending_middle_msg = msg
 
-        allow_motion = not (self._first_joint_sim_time is not None and not self._settled)
-        self._apply_middle_msg(msg, allow_motion=allow_motion)
+    allow_motion = not (self._first_joint_sim_time is not None and not self._settled)
+    self._apply_middle_msg(msg, allow_motion=allow_motion)
 ```
 
 ---
@@ -290,39 +299,42 @@ if cmd.enable_obstacle_slowdown:
 
 ```python
 # sim_rob.py
-    def _on_actuation_middle(self, msg: ActuationMiddle) -> None:
-        self._received_middle_cmd = True
-        self._agent.set_command(
-            vx=msg.vx, vy=msg.vy, wz=msg.wz,
-            head_yaw=msg.head_yaw, head_pitch=msg.head_pitch,
-            emergency_stop=msg.emergency_stop,
-        )
+def _on_actuation_middle(self, msg: ActuationMiddle) -> None:
+    self._received_middle_cmd = True
+    self._agent.set_command(
+        vx=msg.vx,
+        vy=msg.vy,
+        wz=msg.wz,
+        head_yaw=msg.head_yaw,
+        head_pitch=msg.head_pitch,
+        emergency_stop=msg.emergency_stop,
+    )
 ```
 
 **Dopo (`sim_rob.py` & `robot_agent.py`):**
 
 ```python
 # sim_rob.py
-    def _apply_middle_msg(self, msg: ActuationMiddle, allow_motion: bool = True) -> None:
-        self._agent.set_command(
-            vx=float(msg.vx) if allow_motion else 0.0,
-            vy=float(msg.vy) if allow_motion else 0.0,
-            wz=float(msg.wz) if allow_motion else 0.0,
-            head_yaw=float(msg.head_yaw),
-            head_pitch=float(msg.head_pitch),
-            emergency_stop=bool(msg.emergency_stop),
-            controller_backend=None if msg.emergency_stop else (msg.controller_backend or None),
-            com_height_offset=float(msg.com_height_offset),
-            use_arm_joint_targets=bool(msg.use_arm_joint_targets),
-            left_arm_q=list(msg.left_arm_q),
-            right_arm_q=list(msg.right_arm_q),
-            use_right_hand_ik=bool(msg.use_right_hand_ik),
-            right_hand_target_body=(
-                float(msg.right_hand_target_body.x),
-                float(msg.right_hand_target_body.y),
-                float(msg.right_hand_target_body.z),
-            ),
-        )
+def _apply_middle_msg(self, msg: ActuationMiddle, allow_motion: bool = True) -> None:
+    self._agent.set_command(
+        vx=float(msg.vx) if allow_motion else 0.0,
+        vy=float(msg.vy) if allow_motion else 0.0,
+        wz=float(msg.wz) if allow_motion else 0.0,
+        head_yaw=float(msg.head_yaw),
+        head_pitch=float(msg.head_pitch),
+        emergency_stop=bool(msg.emergency_stop),
+        controller_backend=None if msg.emergency_stop else (msg.controller_backend or None),
+        com_height_offset=float(msg.com_height_offset),
+        use_arm_joint_targets=bool(msg.use_arm_joint_targets),
+        left_arm_q=list(msg.left_arm_q),
+        right_arm_q=list(msg.right_arm_q),
+        use_right_hand_ik=bool(msg.use_right_hand_ik),
+        right_hand_target_body=(
+            float(msg.right_hand_target_body.x),
+            float(msg.right_hand_target_body.y),
+            float(msg.right_hand_target_body.z),
+        ),
+    )
 ```
 
 ---
@@ -338,28 +350,28 @@ if cmd.enable_obstacle_slowdown:
 **Prima (`perceptor.py`):**
 
 ```python
-    def _on_depth_image(self, msg: Image) -> None:
-        depth_raw = self._bridge.imgmsg_to_cv2(msg, desired_encoding="passthrough")
-        depth_m = np.asarray(depth_raw, dtype=np.float32)
-        self._dist_left, self._dist_center, self._dist_right = _calcolo_distanze_settori(depth_m)
+def _on_depth_image(self, msg: Image) -> None:
+    depth_raw = self._bridge.imgmsg_to_cv2(msg, desired_encoding="passthrough")
+    depth_m = np.asarray(depth_raw, dtype=np.float32)
+    self._dist_left, self._dist_center, self._dist_right = _calcolo_distanze_settori(depth_m)
 ```
 
 **Dopo (`perceptor.py`):**
 
 ```python
-    def _on_depth_image(self, msg: Image) -> None:
-        depth_raw = self._bridge.imgmsg_to_cv2(msg, desired_encoding="passthrough")
-        arr = np.asarray(depth_raw)
-        if msg.encoding == "16UC1" or arr.dtype == np.uint16:
-            depth_m = arr.astype(np.float32) * 0.001
-            depth_m[arr == 0] = np.nan
-        else:
-            depth_m = arr.astype(np.float32)
+def _on_depth_image(self, msg: Image) -> None:
+    depth_raw = self._bridge.imgmsg_to_cv2(msg, desired_encoding="passthrough")
+    arr = np.asarray(depth_raw)
+    if msg.encoding == "16UC1" or arr.dtype == np.uint16:
+        depth_m = arr.astype(np.float32) * 0.001
+        depth_m[arr == 0] = np.nan
+    else:
+        depth_m = arr.astype(np.float32)
 
-        self._has_depth = True
-        self._last_depth_time = self._now_sec()
-        self._depth_stale_warned = False
-        self._dist_left, self._dist_center, self._dist_right = _calcolo_distanze_settori(...)
+    self._has_depth = True
+    self._last_depth_time = self._now_sec()
+    self._depth_stale_warned = False
+    self._dist_left, self._dist_center, self._dist_right = _calcolo_distanze_settori(...)
 ```
 
 ---
@@ -441,31 +453,31 @@ effort_raw = (
 **Prima (`robot_agent.py`):**
 
 ```python
-        self._head_target[0] = head_yaw
-        self._head_target[1] = head_pitch
-        ...
-        wants_translation = math.hypot(vx_des, vy_des) > 1e-2
-        ...
-        if self._emergency_stop or self.is_fallen() or not self._has_joints:
-            return np.zeros(22, dtype=np.float32)
+self._head_target[0] = head_yaw
+self._head_target[1] = head_pitch
+# ...
+wants_translation = math.hypot(vx_des, vy_des) > 1e-2
+# ...
+if self._emergency_stop or self.is_fallen() or not self._has_joints:
+    return np.zeros(22, dtype=np.float32)
 ```
 
 **Dopo (`robot_agent.py`):**
 
 ```python
-        self._head_target[0] = float(np.clip(head_yaw, -HEAD_YAW_MAX, HEAD_YAW_MAX))
-        self._head_target[1] = float(np.clip(head_pitch, HEAD_PITCH_MIN, HEAD_PITCH_MAX))
-        ...
-        wants_translation = (
-            math.hypot(vx_des, vy_des) > 1e-2
-            or math.hypot(float(self._cmd_vel_filtered[0]), float(self._cmd_vel_filtered[1])) > 1e-2
-        )
-        ...
-        if self._emergency_stop or self.is_fallen():
-            self._reset_rl_state()
-            return np.zeros(22, dtype=np.float32)
-        if not self._has_joints:
-            return np.zeros(22, dtype=np.float32)
+self._head_target[0] = float(np.clip(head_yaw, -HEAD_YAW_MAX, HEAD_YAW_MAX))
+self._head_target[1] = float(np.clip(head_pitch, HEAD_PITCH_MIN, HEAD_PITCH_MAX))
+# ...
+wants_translation = (
+    math.hypot(vx_des, vy_des) > 1e-2
+    or math.hypot(float(self._cmd_vel_filtered[0]), float(self._cmd_vel_filtered[1])) > 1e-2
+)
+# ...
+if self._emergency_stop or self.is_fallen():
+    self._reset_rl_state()
+    return np.zeros(22, dtype=np.float32)
+if not self._has_joints:
+    return np.zeros(22, dtype=np.float32)
 ```
 
 ---
