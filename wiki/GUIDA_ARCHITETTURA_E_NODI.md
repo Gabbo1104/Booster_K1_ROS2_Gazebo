@@ -20,7 +20,7 @@ Questa guida riassume in modo pratico tutto quello che è già pronto nei pacche
 
 ### Stato attuale dei 4 file Python principali
 
-> Per i grafici completi di tutti i metodi e topic aggiornati passo dopo passo vedi [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md).
+> Per i grafici completi di tutti i metodi e topic aggiornati passo dopo passo vedi [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md) e [`ROS_GRAPH.md`](./ROS_GRAPH.md).
 
 - [`pyproject.toml`](../pyproject.toml) e [`.vscode/settings.json`](../.vscode/settings.json): configurazioni per far riconoscere `.venv`, `tests/` e i pacchetti ROS 2 a VS Code / Pylance.
 - [`robot_agent.py`](../robot_agent.py): ✅ **Passi 1 e 2 completati + braccia/IK** (`RobotAgent` con controllo PD `@numba.njit`, inferenza `k1_walk.onnx` @ 50 Hz schedulata su `sim_time`, switching `rl_onnx` $\leftrightarrow$ `pinocchio_pd`, `com_height_offset`, CLIK 4-DoF mano destra, *Heading Hold* anche in frenata), verificato in [`tests/test_robot_agent.py`](../tests/test_robot_agent.py).
@@ -103,7 +103,7 @@ Separare `robot_agent.py` da `sim_rob.py` mantiene il calcolo matematico isolato
   - **Passo 2 (completato e verificato in Gazebo Sim 10)**: `_update_policy_target()` esegue [`k1_walk.onnx`](../src/booster_k1_control/models/k1_walk.onnx) con `onnxruntime` ogni `0.02 s` di tempo di simulazione (`50 Hz` su loop `500 Hz`) su finestra `10 x 69 = 690`, con rampa dolce *slew-rate* e *Heading Hold* su yaw IMU; insieme all'inerzia riflessa dei rotori in [`k1_22dof_gazebo.urdf.xacro`](../src/booster_k1_description/urdf/k1_22dof_gazebo.urdf.xacro), il robot cammina stabilmente in Gazebo senza cadere.
 - **Librerie importate**: `math`, `numpy as np`, `numba`, `onnxruntime as ort`, `pathlib.Path`.
 
-### 2) [`sim_rob.py`](../sim_rob.py) — Il nodo ROS 2 di basso livello (`SIM_ROB` — ✅ Passo 1 + CLI RL Passo 2)
+### 2) [`sim_rob.py`](../sim_rob.py) — Il nodo ROS 2 di basso livello (`SIM_ROB` — ✅ Passi 1 e 2 + bugfix completati)
 
 - **Cosa è stato implementato**: via `Simulator` e `paho.mqtt`, al loro posto la classe `SimRobNode(Node)` con `self._agent = RobotAgent(use_rl=use_rl, kd_scale=0.0)`, testata in [`tests/test_sim_rob.py`](../tests/test_sim_rob.py).
 - **Metodi implementati**:

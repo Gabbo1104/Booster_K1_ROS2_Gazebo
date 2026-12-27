@@ -4,11 +4,13 @@ Benvenuto nel repository del progetto **Booster K1 (22 DoF)** su **ROS 2 Lyrical
 Qui trovi **tutto quello che è già stato fatto finora** e **tutto quello che devi sapere** per configurare il tuo PC ed iniziare a lavorare sullo stesso repository senza intoppi.
 
 > Documenti collegati:
+>
 > - [`PLAN.md`](./PLAN.md) — Piano tecnico completo dell'architettura, dei 4 pacchetti ROS 2 e delle scelte di design.
 > - [`PROGRES.md`](./PROGRES.md) — Stato di avanzamento aggiornato di tutte le fasi del progetto.
 > - [`architecture.md`](./architecture.md) — Schema architetturale originale a 3 livelli (`Controller` $\leftrightarrow$ `Middle layer` $\leftrightarrow$ `SIM_ROB`).
 > - [`GUIDA_ARCHITETTURA_E_NODI.md`](./GUIDA_ARCHITETTURA_E_NODI.md) — Guida pratica a topic ROS 2, ruolo dei 4 file Python e piano incrementale.
 > - [`MAPPA_METODI_E_TOPIC.md`](./MAPPA_METODI_E_TOPIC.md) — Mappa viva con grafici Mermaid di metodi, chiamate Python e topic ROS 2.
+> - [`ROS_GRAPH.md`](./ROS_GRAPH.md) — ROS 2 Computation Graph completo (nodi, topic, bridge `ros_gz`, controller `ros2_control`, QoS e albero `TF2`).
 > - [`RISOLUZIONE_BUG.md`](./RISOLUZIONE_BUG.md) — Riepilogo dei 13 bug risolti nelle Fasi 0–3.
 > - [`RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md`](./RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md) — Riepilogo Prima/Dopo dei 9 bug risolti su `perceptor.py`, `sim_rob.py` e `robot_agent.py`.
 
@@ -72,6 +74,7 @@ Da `BoosterRobotics/booster_deploy` è stata scaricata la policy ufficiale `k1_w
 - [`scripts/bootstrap.sh`](../scripts/bootstrap.sh): script automatico per ricreare `.venv` con `uv` e verificare tutto in un comando.
 - [`.vscode/settings.json`](../.vscode/settings.json) e [`.vscode/extensions.json`](../.vscode/extensions.json): configurazione condivisa VS Code (interprete `.venv`, path ROS 2 Lyrical per l'autocomplete, formattazione automatica).
 - [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) e [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md): controlli automatici su ogni push/PR (`ruff`, validazione URDF/XML e verifica modello ONNX).
+- [`Dockerfile`](../Dockerfile), [`docker-compose.yml`](../docker-compose.yml), [`scripts/docker_run.sh`](../scripts/docker_run.sh) e [`.devcontainer/devcontainer.json`](../.devcontainer/devcontainer.json): ambiente Docker multi-OS (Linux Intel/AMD, NVIDIA, Windows WSL2) e VS Code Dev Container per collaboratori e valutazione docente.
 
 ---
 
@@ -103,6 +106,59 @@ cd Booster_K1_ROS2_Gazebo
 >
 > I binding C++ di ROS 2 Lyrical (`rclpy`, `cv_bridge`, `cv2`) sono compilati per `/usr/bin/python3.14` di sistema.
 > **Non creare mai `.venv` con una versione diversa da Python 3.14 né senza `--system-site-packages`**, altrimenti `import rclpy` o `import cv_bridge` falliranno. Usa sempre `./scripts/bootstrap.sh`.
+
+### 2b. Opzione Alternativa (Consigliata se NON hai Ubuntu 26.04): Docker & VS Code Dev Container
+
+Se sul tuo PC hai un altro OS (es. Ubuntu 22.04/24.04, un'altra distribuzione Linux, Windows 10/11 con WSL2 o macOS), **non devi installare ROS 2 Lyrical né Python 3.14 in nativo**: usa l'ambiente Docker già configurato nel repository.
+
+- **Prerequisiti**:
+  - **Linux**: installa Docker Engine + Compose v2 con i comandi ufficiali:
+
+    ```bash
+    curl -fsSL https://get.docker.com | sh
+    sudo usermod -aG docker $USER
+    # Poi effettua logout/login (o riavvia il PC)
+    ```
+
+    *(Se hai una GPU NVIDIA dedicata, installa anche `nvidia-container-toolkit` per la GUI 3D accelerata.)*
+  - **Windows 10/11**: installa **Docker Desktop** con backend **WSL2**, abilita l'integrazione con la distro **Ubuntu WSL2** nelle impostazioni e lancia i comandi `./scripts/docker_run.sh ...` direttamente dal terminale Ubuntu WSL2.
+  - **macOS**: installa Docker Desktop (supporta sviluppo, test ROS 2 e simulazione `HEADLESS=true` via software rendering; la GUI Gazebo non ha GPU passthrough OpenGL su Docker Desktop macOS).
+
+- **Workflow quotidiano con Docker**:
+  1. **Build iniziale** (una sola volta, oppure quando cambia `requirements.txt` o `Dockerfile`):
+
+     ```bash
+     ./scripts/docker_run.sh build
+     ```
+
+  2. **Scrivere codice Python** (`brain.py`, `perceptor.py`, `sim_rob.py`, `robot_agent.py`): apri il repository in VS Code e clicca **Reopen in Container** (usa [`.devcontainer/devcontainer.json`](../.devcontainer/devcontainer.json) con `/opt/booster_venv/bin/python` senza toccare [`.vscode/settings.json`](../.vscode/settings.json)), oppure entra via terminale con `./scripts/docker_run.sh dev`. Le modifiche ai file `.py` sono **immediate** (nessun rebuild necessario).
+  3. **Quando rilanciare `colcon build` dentro Docker**: **solo** se modifichi messaggi `.msg`, file `.xacro`/`.urdf`/`.sdf`, config YAML o `CMakeLists.txt` sotto `src/`:
+
+     ```bash
+     ./scripts/docker_run.sh colcon
+     ```
+
+     I pacchetti compilati finiscono in volumi Docker isolati (`booster_colcon_*`) così da non sovrascrivere eventuali `build/`/`install/` nativi.
+  4. **Provare la simulazione completa** (da terminale host o WSL2 per aprire la GUI accelerata):
+
+     ```bash
+     ./scripts/docker_run.sh demo
+     # In un secondo terminale, per ispezionare topic ROS 2 / eseguire comandi:
+     ./scripts/docker_run.sh shell
+     ```
+
+  5. **Controllare linting e tutti i 24 test ROS 2 prima di aprire una Pull Request**:
+
+     ```bash
+     ./scripts/docker_run.sh test
+     ```
+
+  6. **Pulizia/arresto container**:
+
+     ```bash
+     ./scripts/docker_run.sh down          # Ferma i container
+     ./scripts/docker_run.sh down --clean  # Ferma e azzera anche i volumi colcon/cache
+     ```
 
 ### 3. Comandi da eseguire in ogni nuovo terminale
 

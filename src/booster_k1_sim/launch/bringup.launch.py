@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from launch import LaunchDescription
@@ -22,6 +23,53 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+WORLD_ALIASES: dict[str, str] = {
+    "arena": "k1_arena.sdf",
+    "labyrinth": "k1_labyrinth.sdf",
+    "labirinto": "k1_labyrinth.sdf",
+    "maze": "k1_labyrinth.sdf",
+}
+
+
+def resolve_world_sdf(raw_world: str, pkg_sim: str) -> tuple[str, str]:
+    """Risolve un path o nome/alias mappa in (percorso_sdf_assoluto, nome_world)."""
+    key = raw_world.strip()
+    candidate = WORLD_ALIASES.get(key.lower(), key)
+    worlds_dir = os.path.join(pkg_sim, "worlds")
+    src_worlds_dir = os.path.abspath(
+        os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "worlds")
+    )
+
+    search_paths = [
+        key,
+        os.path.join(worlds_dir, candidate),
+        os.path.join(worlds_dir, f"{candidate}.sdf"),
+        os.path.join(src_worlds_dir, candidate),
+        os.path.join(src_worlds_dir, f"{candidate}.sdf"),
+    ]
+    resolved_path: str | None = None
+    for path in search_paths:
+        if os.path.isfile(path):
+            resolved_path = os.path.abspath(path)
+            break
+
+    if resolved_path is None:
+        available = (
+            sorted(f for f in os.listdir(worlds_dir) if f.endswith(".sdf"))
+            if os.path.isdir(worlds_dir)
+            else []
+        )
+        raise FileNotFoundError(
+            f"Mondo Gazebo '{raw_world}' non trovato. Mappe disponibili in {worlds_dir}: "
+            f"{', '.join(available) or 'nessuna'}."
+        )
+
+    root = ET.parse(resolved_path).getroot()
+    world_elem = root if root.tag == "world" else root.find("world")
+    if world_elem is None or not world_elem.attrib.get("name"):
+        raise ValueError(f"Tag <world name='...'> mancante in {resolved_path}.")
+    return resolved_path, world_elem.attrib["name"]
+
 
 def _build_runtime_actions(context, *args, **kwargs):
     del args, kwargs
@@ -31,11 +79,16 @@ def _build_runtime_actions(context, *args, **kwargs):
     pkg_ros_gz_sim = get_package_share_directory("ros_gz_sim")
 
     headless = LaunchConfiguration("headless").perform(context).lower() == "true"
+    camera_view = LaunchConfiguration("camera_view").perform(context).lower() == "true"
     controller = LaunchConfiguration("controller").perform(context)
     web_port = LaunchConfiguration("web_port").perform(context)
     use_sim_time = LaunchConfiguration("use_sim_time").perform(context).lower() == "true"
+    spawn_x = LaunchConfiguration("spawn_x").perform(context)
+    spawn_y = LaunchConfiguration("spawn_y").perform(context)
     spawn_z = LaunchConfiguration("spawn_z").perform(context)
-    world_path = LaunchConfiguration("world").perform(context)
+    spawn_yaw = LaunchConfiguration("spawn_yaw").perform(context)
+    world_raw = LaunchConfiguration("world").perform(context)
+    world_path, world_name = resolve_world_sdf(world_raw, pkg_sim)
     robot_ns = LaunchConfiguration("namespace").perform(context).strip("/") or "robot"
 
     xacro_path = os.path.join(pkg_description, "urdf", "k1_22dof_gazebo.urdf.xacro")
@@ -110,17 +163,19 @@ def _build_runtime_actions(context, *args, **kwargs):
         output="screen",
         arguments=[
             "-world",
-            "k1_arena",
+            world_name,
             "-name",
             "booster_k1",
             "-topic",
             "robot_description",
             "-x",
-            "0.0",
+            spawn_x,
             "-y",
-            "0.0",
+            spawn_y,
             "-z",
             spawn_z,
+            "-Y",
+            spawn_yaw,
         ],
     )
 
@@ -156,6 +211,32 @@ def _build_runtime_actions(context, *args, **kwargs):
         spawn_robot,
         load_controllers_after_spawn,
     ]
+
+    if not headless and camera_view:
+        has_display = bool(
+            os.environ.get("DISPLAY")
+            or os.environ.get("WAYLAND_DISPLAY")
+            or os.environ.get("QT_QPA_PLATFORM")
+        )
+        if has_display:
+            actions.append(
+                Node(
+                    package="booster_k1_sim",
+                    executable="k1_camera_viewer.py",
+                    name="k1_camera_viewer",
+                    output="screen",
+                    sigterm_timeout="5",
+                    sigkill_timeout="5",
+                    parameters=[{"use_sim_time": use_sim_time}],
+                )
+            )
+        else:
+            actions.append(
+                LogInfo(
+                    msg="[booster_k1_sim] Nessun DISPLAY grafico rilevato: "
+                    "finestre camera_view saltate."
+                )
+            )
 
     try:
         get_package_share_directory("booster_k1_control")
@@ -196,6 +277,15 @@ def generate_launch_description() -> LaunchDescription:
                 description="Run Gazebo Sim 10 server-only with headless ogre2 rendering.",
             ),
             DeclareLaunchArgument(
+                "camera_view",
+                default_value="true",
+                choices=["true", "false"],
+                description=(
+                    "Open two separate live windows (RGB and Depth) for the robot camera "
+                    "when headless:=false."
+                ),
+            ),
+            DeclareLaunchArgument(
                 "controller",
                 default_value="rl_onnx",
                 choices=["rl_onnx", "pinocchio_pd"],
@@ -219,14 +309,32 @@ def generate_launch_description() -> LaunchDescription:
                 description="Enable FastDDS localhost Shared Memory XML transport profile.",
             ),
             DeclareLaunchArgument(
+                "spawn_x",
+                default_value="0.0",
+                description="Initial trunk spawn X position [m].",
+            ),
+            DeclareLaunchArgument(
+                "spawn_y",
+                default_value="0.0",
+                description="Initial trunk spawn Y position [m].",
+            ),
+            DeclareLaunchArgument(
                 "spawn_z",
                 default_value="0.555",
                 description="Initial trunk spawn height [m] above ground plane.",
             ),
             DeclareLaunchArgument(
+                "spawn_yaw",
+                default_value="0.0",
+                description="Initial trunk spawn yaw orientation [rad].",
+            ),
+            DeclareLaunchArgument(
                 "world",
                 default_value=default_world,
-                description="Absolute path to the Gazebo SDF world file.",
+                description=(
+                    "Gazebo world name/alias (k1_arena, k1_labyrinth / labirinto) "
+                    "or absolute path to an SDF world file."
+                ),
             ),
             DeclareLaunchArgument(
                 "namespace",

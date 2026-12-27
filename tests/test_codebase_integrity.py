@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import onnx
 import onnxruntime as ort
+import pytest
 import yaml
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -137,3 +138,91 @@ def test_gazebo_xacro_rotor_armature_and_valid_inertias():
         assert link_inertias[f"{side}_knee_pitch_link"][1] > 0.04
         assert link_inertias[f"{side}_ankle_roll_link"][0] > 0.03
         assert link_inertias[f"{side}_ankle_roll_link"][1] > 0.03
+
+
+def test_labyrinth_world_sdf_structure_and_spawn_clearance():
+    """Verifica struttura SDF, plugin, spawn clearance e corridoio d'ingresso di k1_labyrinth."""
+    sdf_path = ROOT_DIR / "src" / "booster_k1_sim" / "worlds" / "k1_labyrinth.sdf"
+    assert sdf_path.is_file()
+    root = ET.parse(sdf_path).getroot()
+    world = root.find("world")
+    assert world is not None
+    assert world.attrib.get("name") == "k1_labyrinth"
+
+    physics = world.find("physics")
+    assert physics is not None and physics.attrib.get("name") == "dart_500hz"
+    assert physics.findtext("max_step_size") == "0.002"
+    assert physics.findtext("real_time_update_rate") == "500"
+
+    plugin_names = {p.attrib.get("name") for p in world.findall("plugin")}
+    expected_plugins = {
+        "gz::sim::systems::Physics",
+        "gz::sim::systems::UserCommands",
+        "gz::sim::systems::SceneBroadcaster",
+        "gz::sim::systems::Imu",
+        "gz::sim::systems::Sensors",
+        "gz::sim::systems::Contact",
+    }
+    assert expected_plugins.issubset(plugin_names)
+
+    models = {m.attrib.get("name"): m for m in world.findall("model")}
+    assert "ground_plane" in models
+    assert "labyrinth_walls" in models
+    assert "labyrinth_floor_markers" in models
+    assert "red_target_ball" in models
+
+    # I marker a terra devono essere puramente visivi (zero collisioni)
+    assert not models["labyrinth_floor_markers"].findall(".//collision")
+
+    ball_pose = [float(v) for v in (models["red_target_ball"].findtext("pose") or "").split()]
+    assert ball_pose[:3] == [12.0, 0.0, 0.45]
+
+    walls_link = models["labyrinth_walls"].find("link")
+    assert walls_link is not None
+    box_cols = [
+        c for c in walls_link.findall("collision") if c.find("geometry/box/size") is not None
+    ]
+    assert len(box_cols) >= 40
+
+    # Verifica clearance >= 0.55 m allo spawn (0, 0) e corridoio d'ingresso libero x in [0.0, 3.0]
+    for col in box_cols:
+        pose = [float(v) for v in (col.findtext("pose") or "0 0 0 0 0 0").split()]
+        size = [float(v) for v in (col.findtext("geometry/box/size") or "0 0 0").split()]
+        cx, cy = pose[0], pose[1]
+        hx, hy = size[0] * 0.5, size[1] * 0.5
+
+        dx_spawn = max(abs(0.0 - cx) - hx, 0.0)
+        dy_spawn = max(abs(0.0 - cy) - hy, 0.0)
+        assert float(np.hypot(dx_spawn, dy_spawn)) >= 0.55, (
+            f"Wall {col.attrib.get('name')} too close to spawn (0, 0)"
+        )
+
+        # Corridoio d'ingresso x in [0.0, 3.0], y in [-0.30, +0.30] libero
+        overlaps_entry_x = (cx - hx) < 3.0 and (cx + hx) > 0.0
+        overlaps_entry_y = (cy - hy) < 0.30 and (cy + hy) > -0.30
+        assert not (overlaps_entry_x and overlaps_entry_y), (
+            f"Wall {col.attrib.get('name')} blocks entry corridor"
+        )
+
+
+def test_bringup_resolve_world_aliases():
+    """Verifica risoluzione alias/nome/path di resolve_world_sdf in bringup.launch.py."""
+    pytest.importorskip("launch")
+    launch_path = ROOT_DIR / "src" / "booster_k1_sim" / "launch" / "bringup.launch.py"
+    spec = importlib.util.spec_from_file_location("bringup_launch", launch_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    pkg_sim = str(ROOT_DIR / "src" / "booster_k1_sim")
+    for alias in ("k1_labyrinth", "k1_labyrinth.sdf", "labyrinth", "labirinto", "maze"):
+        resolved, world_name = mod.resolve_world_sdf(alias, pkg_sim)
+        assert resolved.endswith("worlds/k1_labyrinth.sdf")
+        assert world_name == "k1_labyrinth"
+
+    resolved_arena, arena_name = mod.resolve_world_sdf("arena", pkg_sim)
+    assert resolved_arena.endswith("worlds/k1_arena.sdf")
+    assert arena_name == "k1_arena"
+
+    with pytest.raises(FileNotFoundError):
+        mod.resolve_world_sdf("mappa_inesistente", pkg_sim)

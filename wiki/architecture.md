@@ -1,3 +1,5 @@
+# Architettura a 3 Livelli — Booster K1
+
 ```mermaid
 flowchart TB
     subgraph ctrl["Controller"]

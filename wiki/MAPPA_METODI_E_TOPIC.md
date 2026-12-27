@@ -2,7 +2,7 @@
 
 > **Documento vivo**: questo file viene aggiornato ad ogni passo dello sviluppo per mostrare in un colpo d'occhio tutti i metodi del progetto, i topic ROS 2 e come comunicano tra loro (apri la preview in VS Code con `Ctrl+Shift+V`).
 >
-> Vedi anche: [`architecture.md`](./architecture.md) · [`GUIDA_ARCHITETTURA_E_NODI.md`](./GUIDA_ARCHITETTURA_E_NODI.md) · [`PROGRES.md`](./PROGRES.md) · [`RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md`](./RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md)
+> Vedi anche: [`architecture.md`](./architecture.md) · [`ROS_GRAPH.md`](./ROS_GRAPH.md) · [`GUIDA_ARCHITETTURA_E_NODI.md`](./GUIDA_ARCHITETTURA_E_NODI.md) · [`PROGRES.md`](./PROGRES.md) · [`RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md`](./RISOLUZIONE_BUG_PERCEPTOR_E_CONTROLLO.md)
 
 ## Legenda Stato Avanzamento
 
@@ -31,6 +31,7 @@ flowchart TB
     subgraph perc_box["Middle layer: perceptor.py — Perceptor (✅ Passo 3)"]
         direction LR
         p_on_sensors["_on_sensors(msg)"]
+        p_on_rgb["_on_rgb_image(img) (passivo)"]
         p_on_depth["_on_depth_image(img)"]
         p_on_cmd["_on_commands(msg)"]
         p_percept["percept()"]
@@ -98,13 +99,14 @@ flowchart TB
     gz -->|"/joint_states (JointState @ 500 Hz)"| sr_joints
     gz -->|"/imu/data (Imu @ 500 Hz)"| sr_imu
     gz -->|"/robot/odom (Odometry @ 200 Hz)"| sr_odom
+    gz -->|"/rgbd_camera/image (Image @ 30 Hz)"| p_on_rgb
     gz -->|"/rgbd_camera/depth_image (Image @ 30 Hz)"| p_on_depth
     sr_joints -->|"/joint_effort_controller/commands (Float64MultiArray @ 500 Hz)"| gz
 
     classDef doneNode fill:#e6f7ed,stroke:#2f855a,color:#1c4532
     classDef todoNode fill:#ebf8ff,stroke:#3182ce,color:#1a365d
 
-    class gz,ra_reset,ra_uj,ra_uimu,ra_setcmd,ra_fallen,ra_policy,ra_step,ra_pd,sr_joints,sr_imu,sr_odom,sr_cmd,sr_pub_sens,sr_zero,p_on_sensors,p_on_depth,p_on_cmd,p_percept,p_actuation,p_step,p_stop doneNode
+    class gz,ra_reset,ra_uj,ra_uimu,ra_setcmd,ra_fallen,ra_policy,ra_step,ra_pd,sr_joints,sr_imu,sr_odom,sr_cmd,sr_pub_sens,sr_zero,p_on_sensors,p_on_rgb,p_on_depth,p_on_cmd,p_percept,p_actuation,p_step,p_stop doneNode
     class b_on_percepts,b_sense,b_plan,b_act,b_step todoNode
 ```
 
@@ -191,6 +193,7 @@ sequenceDiagram
 | `__init__(namespace="robot", rate_hz=30.0, alpha=0.2, ...)` | Sensori, depth, comandi | `percepts`, `actuation_middle` | Configura `CvBridge`, watchdog `0.5 s`, depth timeout `1.0 s` e `use_sim_time`. |
 | `_now_sec()` | — | — | Clock simulato se disponibile, altrimenti `time.monotonic()`. |
 | `_on_sensors(msg: RobotSensors)` | `/robot/sensors` *(relativo `"sensors"`)* | — | Salva posa odom, IMU `(roll, pitch, yaw)`, testa, `is_fallen` e applica CLI `init_cmd` dopo 1 s. |
+| `_on_rgb_image(msg: Image)` | `/rgbd_camera/image` | — | Acquisisce passivamente l'ultimo frame `rgb8` (`_last_rgb`, `_has_rgb`, `_last_rgb_time`) senza elaborarlo. |
 | `_on_depth_image(msg: Image)` | `/rgbd_camera/depth_image` | — | Decodifica `32FC1` (m) e `16UC1` (mm $\to$ m) e calcola `(dist_left, dist_center, dist_right)`. |
 | `_on_commands(msg: BrainCommand)` | `/robot/commands` *(relativo `"commands"`)* | — | Memorizza l'ultimo `BrainCommand` e resetta il timer watchdog. |
 | `percept()` | — | `/robot/percepts` *(relativo `"percepts"`)* | Pubblica `Percepts` per il `Brain` (30 Hz). |
@@ -222,7 +225,7 @@ sequenceDiagram
 | `/imu/data` | `sensor_msgs/msg/Imu` | Gazebo (`trunk_imu`) | `SimRobNode._on_imu` | 500 Hz | ✅ Attivo |
 | `/robot/odom` | `nav_msgs/msg/Odometry` | Gazebo (`OdometryPublisher`) | `SimRobNode._on_odom` | 200 Hz | ✅ Attivo |
 | `/joint_effort_controller/commands` | `std_msgs/msg/Float64MultiArray` | `SimRobNode._on_joint_states` | Gazebo (`joint_effort_controller`) | 500 Hz | ✅ Attivo |
-| `/rgbd_camera/image` | `sensor_msgs/msg/Image` | Gazebo (`rgbd_camera`) | *(non usato da `Perceptor`)* | 30 Hz | ✅ Gazebo attivo |
+| `/rgbd_camera/image` | `sensor_msgs/msg/Image` | Gazebo (`rgbd_camera`) | `Perceptor._on_rgb_image` *(passivo)*, `k1_camera_viewer.py` | 30 Hz | ✅ Attivo |
 | `/rgbd_camera/depth_image` | `sensor_msgs/msg/Image` | Gazebo (`rgbd_camera`) | `Perceptor._on_depth_image` | 30 Hz | ✅ Attivo |
 | `/robot/sensors` | `booster_k1_interfaces/msg/RobotSensors` | `SimRobNode._publish_sensors` | `Perceptor._on_sensors` | 100 Hz | ✅ Attivo |
 | `/robot/actuation_middle` | `booster_k1_interfaces/msg/ActuationMiddle` | `Perceptor.actuation` | `SimRobNode._on_actuation_middle` | 30 Hz | ✅ Attivo |
