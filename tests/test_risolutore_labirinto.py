@@ -252,3 +252,60 @@ def test_visual_homing_tracks_red_target() -> None:
     assert az_app.comportamento == "track_target"
     assert az_app.vx == pytest.approx(0.45)
     assert az_app.wz < 0.0
+
+
+def test_dead_end_lookahead_and_fast_l_corner() -> None:
+    """Verifica Taglio 1 (vicolo cieco marcato visite=2) e Taglio 2 (svolta L senza scan)."""
+    # Taglio 1: vicolo cieco frontale rilevato 2 volte di fila -> marca arco chiuso (>= 2)
+    s1 = RisolutoreLabirinto(seed=5)
+    s1.calcola_passo(
+        0.9,
+        2.1,
+        0.9,
+        pose_x=0.0,
+        pose_y=0.0,
+        pose_yaw=0.0,
+        head_yaw_attuale=0.0,
+        dist_vista_testa=2.1,
+        vicolo_cieco_frontale=True,
+    )
+    az_cut = s1.calcola_passo(
+        0.9,
+        2.1,
+        0.9,
+        pose_x=0.0,
+        pose_y=0.0,
+        pose_yaw=0.0,
+        head_yaw_attuale=0.0,
+        dist_vista_testa=2.1,
+        vicolo_cieco_frontale=True,
+    )
+    assert s1.visite_archi[((0, 4), 0)] >= 2
+    assert az_cut.comportamento == "scan_left"
+    assert az_cut.vx == 0.0
+
+    # Taglio 2: curva a L ovvia (sx verde >= 1.38, dx rosso < 1.16) -> salta scan e gira subito!
+    s2 = RisolutoreLabirinto(seed=5)
+    s2.calcola_passo(
+        1.60,
+        1.40,
+        0.95,
+        pose_x=0.0,
+        pose_y=0.0,
+        pose_yaw=0.0,
+        head_yaw_attuale=0.0,
+        dist_vista_testa=1.40,
+    )
+    az_fast = s2.calcola_passo(
+        1.05,
+        0.90,
+        0.85,
+        pose_x=0.35,
+        pose_y=0.0,
+        pose_yaw=0.0,
+        head_yaw_attuale=0.0,
+        dist_vista_testa=0.90,
+    )
+    assert az_fast.comportamento == "turn_left"
+    assert az_fast.vx == 0.0
+    assert az_fast.wz > 0.0

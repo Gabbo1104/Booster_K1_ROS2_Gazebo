@@ -28,6 +28,7 @@ from perceptor import (  # noqa: E402
     _calcolo_profondita_sguardo,
     _quaternione_a_eulero,
     _rileva_target_rosso_hsv,
+    _rileva_vicolo_cieco_frontale,
 )
 
 
@@ -333,3 +334,73 @@ def test_gaze_depth_cross_corridor_and_red_target_hsv() -> None:
     rgb_blue = np.full((h, w, 3), (40, 90, 220), dtype=np.uint8)
     det_no, _, _, _ = _rileva_target_rosso_hsv(rgb_blue, depth_2m)
     assert det_no is False
+
+
+def test_dead_end_tunnel_detection() -> None:
+    """Verifica rilevamento vicolo cieco chiuso sui 3 lati vs curva a L e corridoio aperto."""
+    w, h = 320, 240
+    fx = (w * 0.5) / math.tan(CAM_HFOV * 0.5)
+    cx, cy = w * 0.5, h * 0.5
+    u = (np.arange(w, dtype=np.float64) - cx) / fx
+    v = (np.arange(h, dtype=np.float64) - cy) / fx
+    uu, vv = np.meshgrid(u, v)
+
+    cp, sp = math.cos(CAM_FIXED_PITCH), math.sin(CAM_FIXED_PITCH)
+    rx = cp * np.ones_like(uu) + sp * (-vv)
+    ry = -uu
+    rz = -sp * np.ones_like(uu) + cp * (-vv)
+    ox, oy = 0.053617, -0.0115
+    oz = 0.54 + 0.10231 + 0.033 + 0.2149
+
+    def _box_depth(x_end: float | None, left_closed: bool, right_closed: bool) -> np.ndarray:
+        d = _synthetic_ground_depth()
+        if x_end is not None:
+            m = rx > 1e-4
+            t = (x_end - ox) / np.where(m, rx, 1.0)
+            y_hit = oy + t * ry
+            z_hit = oz + t * rz
+            hit = m & (t > 0.15) & (np.abs(y_hit) <= 0.72) & (z_hit >= 0.0) & (z_hit <= 1.20)
+            d[hit] = np.minimum(d[hit], t[hit].astype(np.float32))
+        if left_closed:
+            m = ry > 1e-4
+            t = (0.68 - oy) / np.where(m, ry, 1.0)
+            x_hit = ox + t * rx
+            z_hit = oz + t * rz
+            x_max = x_end if x_end is not None else 6.0
+            hit = (
+                m
+                & (t > 0.15)
+                & (x_hit >= 0.20)
+                & (x_hit <= x_max)
+                & (z_hit >= 0.0)
+                & (z_hit <= 1.20)
+            )
+            d[hit] = np.minimum(d[hit], t[hit].astype(np.float32))
+        if right_closed:
+            m = ry < -1e-4
+            t = (-0.68 - oy) / np.where(m, ry, 1.0)
+            x_hit = ox + t * rx
+            z_hit = oz + t * rz
+            x_max = x_end if x_end is not None else 6.0
+            hit = (
+                m
+                & (t > 0.15)
+                & (x_hit >= 0.20)
+                & (x_hit <= x_max)
+                & (z_hit >= 0.0)
+                & (z_hit <= 1.20)
+            )
+            d[hit] = np.minimum(d[hit], t[hit].astype(np.float32))
+        return d
+
+    # 1. Vicolo cieco sigillato (parete di fondo a 2.18 m + entrambi i lati chiusi) -> True
+    d_dead = _box_depth(x_end=2.18, left_closed=True, right_closed=True)
+    assert _rileva_vicolo_cieco_frontale(d_dead) is True
+
+    # 2. Curva a L (sinistra aperta) -> False
+    d_lturn = _box_depth(x_end=2.18, left_closed=False, right_closed=True)
+    assert _rileva_vicolo_cieco_frontale(d_lturn) is False
+
+    # 3. Corridoio aperto lungo -> False
+    d_open = _box_depth(x_end=None, left_closed=True, right_closed=True)
+    assert _rileva_vicolo_cieco_frontale(d_open) is False

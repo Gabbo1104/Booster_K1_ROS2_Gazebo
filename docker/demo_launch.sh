@@ -60,7 +60,7 @@ echo "  USE_FASTDDS_SHM : ${USE_FASTDDS_SHM}"
 echo "  OVERLAY ATTIVO  : $([[ -f /workspace/install/setup.bash ]] && echo '/workspace/install' || echo '/opt/booster_ws/install (prebuilt)')"
 echo "======================================="
 
-if ! python -c "from booster_k1_interfaces.msg import Percepts; assert hasattr(Percepts(), 'gaze_distance')" 2>/dev/null; then
+if ! python -c "from booster_k1_interfaces.msg import Percepts; assert hasattr(Percepts(), 'front_dead_end')" 2>/dev/null; then
     echo "[demo_launch] Aggiornamento rapido pacchetti ROS 2 (booster_k1_interfaces, booster_k1_sim)..."
     colcon build --symlink-install --packages-select booster_k1_interfaces booster_k1_sim
     set +u

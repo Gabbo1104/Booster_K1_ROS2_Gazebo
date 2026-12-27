@@ -28,3 +28,6 @@ float64 obstacle_dist_right 10.0
 # Actual head yaw angle [rad] and corridor free depth along current head gaze [m]
 float64 head_yaw 0.0
 float64 gaze_distance 10.0
+
+# True when the corridor straight ahead is a visible sealed dead-end cul-de-sac
+bool front_dead_end false

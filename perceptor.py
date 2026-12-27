@@ -223,6 +223,95 @@ def _calcolo_profondita_sguardo(
     return float(np.percentile(x_body[lane], 15.0))
 
 
+def _rileva_vicolo_cieco_frontale(
+    depth_m: np.ndarray,
+    d_min: float = 0.15,
+    d_max: float = 10.0,
+    head_yaw: float = 0.0,
+    head_pitch: float = 0.0,
+    trunk_roll: float = 0.0,
+    trunk_pitch: float = 0.0,
+    com_height: float = 0.54,
+    z_min: float = 0.10,
+    z_max: float = 1.30,
+) -> bool:
+    """Rileva se il corridoio frontale (1.45-4.20 m) e' un vicolo cieco chiuso sui 3 lati."""
+    if abs(head_yaw) > 0.22 or depth_m.ndim != 2 or depth_m.size == 0:
+        return False
+
+    h_img, w_img = depth_m.shape
+    valid_roi = np.isfinite(depth_m) & (depth_m >= d_min) & (depth_m < d_max - 1e-3)
+    roi_safe = np.where(valid_roi, depth_m, np.float32(0.0))
+
+    fx = (w_img * 0.5) / math.tan(CAM_HFOV * 0.5)
+    fy = fx
+    cx = w_img * 0.5
+    cy = h_img * 0.5
+    u_norm = ((np.arange(w_img, dtype=np.float32) - cx) / fx)[np.newaxis, :]
+    v_norm = ((np.arange(h_img, dtype=np.float32) - cy) / fy)[:, np.newaxis]
+
+    x_cam = roi_safe
+    y_cam = -u_norm * roi_safe
+    z_cam = -v_norm * roi_safe
+
+    cos_c, sin_c = math.cos(CAM_FIXED_PITCH), math.sin(CAM_FIXED_PITCH)
+    x_p = cos_c * x_cam + sin_c * z_cam + 0.053617
+    y_p = y_cam - 0.0115
+    z_p = -sin_c * x_cam + cos_c * z_cam + 0.10231
+
+    cos_p, sin_p = math.cos(head_pitch), math.sin(head_pitch)
+    x1 = cos_p * x_p + sin_p * z_p
+    y1 = y_p
+    z1 = -sin_p * x_p + cos_p * z_p + 0.033
+
+    cos_y, sin_y = math.cos(head_yaw), math.sin(head_yaw)
+    x_body = cos_y * x1 - sin_y * y1 + 0.0056
+    y_body = sin_y * x1 + cos_y * y1
+    z_body = z1 + 0.2149
+
+    h_trunk = com_height if com_height > 0.15 else 0.54
+    rot_rp = Rotation.from_euler("xyz", [trunk_roll, trunk_pitch, 0.0], degrees=False).as_matrix()
+    r2 = rot_rp[2, :]
+    z_world = h_trunk + float(r2[0]) * x_body + float(r2[1]) * y_body + float(r2[2]) * z_body
+
+    d_planar = np.hypot(x_body, y_body)
+    valid_obs = (
+        valid_roi
+        & (x_body >= 0.20)
+        & (d_planar >= d_min)
+        & (d_planar <= d_max)
+        & (z_world >= z_min)
+        & (z_world <= z_max)
+    )
+
+    center_lane = valid_obs & (np.abs(y_body) <= 0.30) & (x_body >= 0.80)
+    if int(np.count_nonzero(center_lane)) < 25:
+        return False
+
+    d_end = float(np.percentile(x_body[center_lane], 20.0))
+    if d_end < 1.45 or d_end > 4.20:
+        return False
+
+    x_start = 0.85
+    x_stop = d_end - 0.20
+    if x_stop - x_start < 0.35:
+        return False
+
+    edges = list(np.arange(x_start, x_stop + 1e-3, 0.45))
+    if len(edges) < 2 or edges[-1] < x_stop - 0.15:
+        edges.append(x_stop)
+
+    for x0, x1 in zip(edges[:-1], edges[1:], strict=True):
+        in_slice = valid_obs & (x_body >= x0) & (x_body <= x1)
+        n_left = int(np.count_nonzero(in_slice & (y_body >= 0.46) & (y_body <= 0.92)))
+        n_right = int(np.count_nonzero(in_slice & (y_body <= -0.46) & (y_body >= -0.92)))
+        if n_left < 10 or n_right < 10:
+            return False
+
+    back_wall = valid_obs & (np.abs(x_body - d_end) <= 0.28) & (np.abs(y_body) <= 0.45)
+    return int(np.count_nonzero(back_wall)) >= 30
+
+
 def _rileva_target_rosso_hsv(
     rgb: np.ndarray | None,
     depth_m: np.ndarray | None,
@@ -343,6 +432,7 @@ class Perceptor(Node):
         self._dist_center: float = 10.0
         self._dist_right: float = 10.0
         self._gaze_distance: float = 10.0
+        self._front_dead_end: bool = False
         self._last_depth_m: np.ndarray | None = None
         self._has_depth: bool = False
         self._last_depth_time: float | None = None
@@ -470,6 +560,14 @@ class Perceptor(Node):
             trunk_pitch=self._pitch,
             com_height=self._com_height,
         )
+        self._front_dead_end = _rileva_vicolo_cieco_frontale(
+            depth_m,
+            head_yaw=self._head_yaw,
+            head_pitch=self._head_pitch,
+            trunk_roll=self._roll,
+            trunk_pitch=self._pitch,
+            com_height=self._com_height,
+        )
 
     def _on_commands(self, msg: BrainCommand) -> None:
         """Memorizza l'ultimo intento comportamentale inviato dal Brain."""
@@ -512,6 +610,7 @@ class Perceptor(Node):
         msg.target_pos_body.z = tz
         msg.target_bearing_yaw = bearing
         msg.target_distance = tdist
+        msg.front_dead_end = bool(self._front_dead_end and not det)
 
         self._percepts_pub.publish(msg)
 

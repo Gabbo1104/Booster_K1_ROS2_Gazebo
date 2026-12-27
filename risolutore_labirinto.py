@@ -183,6 +183,11 @@ class RisolutoreLabirinto:
         self._ultima_cella_scansionata: tuple[int, int] | None = None
         self._visite_archi: dict[tuple[tuple[int, int], int], int] = {}
 
+        # Stato lookahead 2D (Taglio 1: vicolo cieco dritto | Taglio 2: curva a L ovvia).
+        self._preview_sx_max: float = 0.0
+        self._preview_dx_max: float = 0.0
+        self._dead_end_streak: int = 0
+
     @property
     def stato(self) -> str:
         """Restituisce l'ultimo stato della missione."""
@@ -246,6 +251,9 @@ class RisolutoreLabirinto:
                 self._visite_archi[(cell, opp)] = self._visite_archi.get((cell, opp), 0) + 1
             self._cella_corrente = cell
             self._ultima_cella_scansionata = None
+            self._preview_sx_max = 0.0
+            self._preview_dx_max = 0.0
+            self._dead_end_streak = 0
 
         return cell, dist_centro_cella
 
@@ -363,6 +371,7 @@ class RisolutoreLabirinto:
         pose_yaw: float = 0.0,
         head_yaw_attuale: float = 0.0,
         dist_vista_testa: float | None = None,
+        vicolo_cieco_frontale: bool = False,
     ) -> AzioneLabirinto:
         """Esegue un singolo passo decisionale (non bloccante) e restituisce l'azione."""
         # 1. Sicurezza prioritaria: in caso di caduta azzera tutto e segnala errore.
@@ -420,6 +429,28 @@ class RisolutoreLabirinto:
         self._stato = STATO_IN_CORSO
 
         if self._fase == "WALK":
+            err_card = _normalizza_angolo(CARDINAL_YAWS[h_dir] - pose_yaw)
+
+            # Accumulo preview laterale in avvicinamento (Taglio 2: curva a L ovvia).
+            if 1.02 <= d_c <= 1.85 and abs(head_yaw_attuale) <= 0.18 and abs(err_card) <= 0.22:
+                self._preview_sx_max = max(self._preview_sx_max, d_sx)
+                self._preview_dx_max = max(self._preview_dx_max, d_dx)
+
+            # Taglio 1: vicolo cieco frontale confermato -> marca ramo chiuso senza entrarci.
+            if (
+                vicolo_cieco_frontale
+                and abs(head_yaw_attuale) <= 0.18
+                and abs(err_card) <= 0.22
+                and dist_centro_cella <= 0.38
+                and self._ultima_cella_scansionata != cell
+            ):
+                self._dead_end_streak += 1
+            else:
+                self._dead_end_streak = 0
+            taglio_vicolo_cieco = self._dead_end_streak >= 2
+            if taglio_vicolo_cieco:
+                self._visite_archi[(cell, h_dir)] = max(self._visite_archi.get((cell, h_dir), 0), 2)
+
             muro_davanti = (
                 d_c < self._soglia_svolta and self._ultima_cella_scansionata != cell
             ) or (d_c < 0.68)
@@ -428,8 +459,39 @@ class RisolutoreLabirinto:
                 and dist_centro_cella <= 0.30
                 and self._ultima_cella_scansionata != cell
             )
-            if muro_davanti or backtrack_incrocio:
-                self._scan_dist_front = d_c
+            if muro_davanti or backtrack_incrocio or taglio_vicolo_cieco:
+                # Taglio 2: curva a L evidente (un lato rosso chiuso, l'altro verde/blu libero).
+                if muro_davanti and not backtrack_incrocio and self._strategia == "max_clearance":
+                    left_d = (h_dir + 1) % 4
+                    right_d = (h_dir - 1) % 4
+                    sx_ovvio = (
+                        self._preview_sx_max >= 1.38
+                        and 0.0 < self._preview_dx_max < 1.16
+                        and (self._preview_sx_max - self._preview_dx_max) >= 0.28
+                        and self._visite_archi.get((cell, left_d), 0) == 0
+                    )
+                    dx_ovvio = (
+                        self._preview_dx_max >= 1.38
+                        and 0.0 < self._preview_sx_max < 1.16
+                        and (self._preview_dx_max - self._preview_sx_max) >= 0.28
+                        and self._visite_archi.get((cell, right_d), 0) == 0
+                    )
+                    if sx_ovvio or dx_ovvio:
+                        scelta_rapida = left_d if sx_ovvio else right_d
+                        self._ultima_cella_scansionata = cell
+                        self._preview_sx_max = 0.0
+                        self._preview_dx_max = 0.0
+                        self._dead_end_streak = 0
+                        self._target_yaw = CARDINAL_YAWS[scelta_rapida]
+                        err0 = _normalizza_angolo(self._target_yaw - pose_yaw)
+                        self._direzione_svolta = 1.0 if err0 >= 0.0 else -1.0
+                        self._fase = "TURN"
+                        return self._calcola_turno_cardinale(pose_yaw, head_yaw_attuale)
+
+                self._scan_dist_front = 0.50 if taglio_vicolo_cieco else d_c
+                self._preview_sx_max = 0.0
+                self._preview_dx_max = 0.0
+                self._dead_end_streak = 0
                 self._fase = "SCAN_LEFT"
                 self._scan_steps = 0
                 self._scan_stable = 0
@@ -441,7 +503,6 @@ class RisolutoreLabirinto:
                     stato=STATO_IN_CORSO,
                 )
 
-            err_card = _normalizza_angolo(CARDINAL_YAWS[h_dir] - pose_yaw)
             wz_align = self._guadagno_allineamento_yaw * err_card if abs(err_card) < 0.45 else 0.0
             wz_tot = max(
                 -self._wz_centratura_max,

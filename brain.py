@@ -157,6 +157,7 @@ class Brain(Node):
             pose_yaw=float(p.pose_yaw),
             head_yaw_attuale=float(p.head_yaw),
             dist_vista_testa=float(p.gaze_distance),
+            vicolo_cieco_frontale=bool(p.front_dead_end),
         )
 
         cmd = BrainCommand()
